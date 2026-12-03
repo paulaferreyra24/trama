@@ -34,6 +34,7 @@ apps/server/src/
 apps/web/src/
 ├── sync/              # sync engine: connection, pending queue, rebase — no React
 └── ui/                # React components
+e2e/                   # Playwright: several browsers against the server and PostgreSQL
 ```
 
 | #      | Rule                                                                                                                 | Enforced                    |
@@ -91,4 +92,5 @@ An accepted ADR is not reopened in review; a new ADR supersedes it.
 - [ ] Acceptance criteria met and checked by running the system, not only the tests
 - [ ] `npm run check` passes at the root (format, lint, types, dependency rules, unit tests, build)
 - [ ] `npm run test:integration` passes when the server or storage changed (needs Docker)
+- [ ] `npm run test:e2e` passes when the web app, protocol or server changed (needs Docker)
 - [ ] Docs and ADRs updated if behaviour, architecture or a decision changed
