@@ -31,14 +31,19 @@ export interface Change {
   readonly at: number;
 }
 
-export type RejectionCode =
-  | "invalid-id"
-  | "invalid-position"
-  | "invalid-text"
-  | "invalid-color"
-  | "note-exists"
-  | "note-gone"
-  | "board-full";
+export const REJECTION_CODES = [
+  "invalid-id",
+  "invalid-position",
+  "invalid-text",
+  "invalid-color",
+  "note-exists",
+  "note-gone",
+  "board-full",
+  /** Never returned by `check`: the server's answer to a change sent through a view link. */
+  "read-only",
+] as const;
+
+export type RejectionCode = (typeof REJECTION_CODES)[number];
 
 const NOTE_ID = /^[A-Za-z0-9_-]{1,64}$/u;
 

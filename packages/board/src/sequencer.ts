@@ -24,7 +24,7 @@ export interface Sequenced {
   readonly change: Change;
 }
 
-interface ClientRecord {
+export interface ClientRecord {
   /** The highest `clientSeq` processed for this client; every lower one was processed too. */
   readonly last: number;
   /** Codes of refused operations still within the client's possible queue (ADR-0004). */
@@ -43,6 +43,37 @@ export interface Sequencer {
 
 export function createSequencer(options: { retain: number }): Sequencer {
   return { board: emptyBoard(), seq: 0, log: [], retain: options.retain, clients: new Map() };
+}
+
+/**
+ * Rebuilds a sequencer from storage: a board as of some sequence number, the accepted
+ * operations after it (at least the last `retain`, oldest first), and each client's record.
+ */
+export function restoreSequencer(stored: {
+  readonly board: Board;
+  readonly boardSeq: number;
+  readonly entries: readonly Sequenced[];
+  readonly retain: number;
+  readonly clients: ReadonlyMap<ClientId, ClientRecord>;
+}): Sequencer {
+  let board = stored.board;
+  let seq = stored.boardSeq;
+  for (const entry of stored.entries) {
+    if (entry.seq > seq) {
+      if (entry.seq !== seq + 1) {
+        throw new Error(`the stored log jumps from ${String(seq)} to ${String(entry.seq)}`);
+      }
+      board = apply(board, entry.change);
+      seq = entry.seq;
+    }
+  }
+  return {
+    board,
+    seq,
+    log: stored.entries.slice(-stored.retain),
+    retain: stored.retain,
+    clients: stored.clients,
+  };
 }
 
 export type Outcome =
