@@ -2,7 +2,7 @@
 
 | Milestone            | Content                                                                      | Stories             | Status |
 | -------------------- | ---------------------------------------------------------------------------- | ------------------- | ------ |
-| M0 — Foundation      | Rules, docs, ADRs, npm workspaces, dependency rules, CI                      | —                   | doing  |
+| M0 — Foundation      | Rules, docs, ADRs, npm workspaces, dependency rules, CI                      | —                   | done   |
 | M1 — Board model     | Notes, operations, conflict rules, optimistic rebase, convergence simulation | US-03 … US-05       | todo   |
 | M2 — Realtime server | WebSocket protocol, op log in PostgreSQL, acks, resume, snapshots, links     | US-01, US-02, US-06 | todo   |
 | M3 — Web client      | Canvas, notes, optimistic edits, offline queue, two-browser end-to-end tests | US-02 … US-06       | todo   |
