@@ -56,19 +56,41 @@ These rules are enforced by dependency-cruiser (`.dependency-cruiser.cjs`) as pa
 | History is kept          | Append-only op log; snapshots are a cache that can be rebuilt from it                                                                                                 |
 | Scales out               | One sequencer per board, shared through PostgreSQL (M5)                                                                                                               |
 
+## The board model
+
+Everything that decides what a board looks like is in `packages/board`, as pure functions
+over immutable values:
+
+| File                      | Decides                                                                          |
+| ------------------------- | -------------------------------------------------------------------------------- |
+| `operations`              | `check` (is this change allowed on this board?) and `apply` (the board after it) |
+| `sequencer`               | The server's side: order, repeats, refusals, catch-up or snapshot (ADR-0004)     |
+| `replica`                 | A client's side: confirmed board, waiting operations, rebase, events for the UI  |
+| `model`, `text`, `limits` | Notes, canonical snapshots, text rules and every limit                           |
+
+`apply` is total: a change `check` refuses leaves the board unchanged. That is what lets a
+client re-apply its waiting operations on top of whatever the server confirmed — a waiting
+edit to a note someone just deleted simply does nothing. Deleted ids are kept, so no late
+operation can bring a note back.
+
+`convergence.test.ts` runs the sequencer and a dozen replicas over a simulated network and
+checks that they agree at the end; see US-05 AC3 for what it covers.
+
 ## Sync protocol (sketch)
 
 Messages are JSON over one WebSocket per tab, validated by `@trama/protocol` on both ends.
-The details are fixed in M2.
+The message contents are fixed by `packages/board`; the framing and validation by M2.
 
 ```
 client → server   join     { board, secret, participant, name, since }
-server → client   welcome  { board snapshot or operations after `since`, seq, role }
-client → server   op       { clientId, clientSeq, op }
-server → all      applied  { seq, clientId, clientSeq, author, op }
-server → client   rejected { clientSeq, code }               (validation failed: limits, locked, read-only)
+server → client   welcome  { catch-up: operations after `since`, or a snapshot; role }
+client → server   op       { clientId, clientSeq, base, op }
+server → all      applied  { seq, clientId, clientSeq, base, author, at, op }
+server → client   ack      { clientSeq }                     (a repeat of an applied operation)
+server → client   rejected { clientSeq, code }               (refused, or a repeat of a refused one)
 both              presence { cursor, editing }               (not stored, not sequenced; M4)
 ```
 
 An `applied` message is also the acknowledgement for its author: a client recognises its
-own operation by `clientId` and `clientSeq`.
+own operation by `clientId` and `clientSeq`. Any outcome for operation `n` settles every
+waiting operation up to `n` (ADR-0004).

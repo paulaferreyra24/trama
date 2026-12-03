@@ -3,8 +3,8 @@
 A realtime board for retrospectives and brainstorms. Open a link, pick a name, and add,
 move, edit and vote on sticky notes while everyone else's changes and cursors appear live.
 
-> **Status:** M0 done — rules, docs, decisions, workspace, layer rules and CI. Next: the board
-> model and its convergence simulation (M1). See the [roadmap](docs/roadmap.md).
+> **Status:** M1 done — the board model, the server's sequencer and the client's rebase, checked
+> by a convergence simulation. Next: the realtime server (M2). See the [roadmap](docs/roadmap.md).
 
 ## What it guarantees
 
@@ -12,7 +12,13 @@ move, edit and vote on sticky notes while everyone else's changes and cursors ap
   applies changes with the same code and rebases its own pending changes on top of that
   order ([ADR-0002](docs/adr/0002-sync-model.md)).
 - **No lost or doubled edits.** Changes made while offline are sent when the connection
-  returns and applied exactly once, even if the first attempt reached the server.
+  returns and applied exactly once, even if the first attempt reached the server
+  ([ADR-0004](docs/adr/0004-exactly-once-operations.md)).
+- **Tested by trying to break it.** A seeded simulation runs a dozen people making thousands
+  of changes over connections that drop, deliver late and repeat themselves, and checks that
+  every copy of the board ends equal to the server's and no change was applied twice. Bugs
+  injected on purpose — forgetting repeats, skipping a confirmation, a random number in
+  `apply` — each make it fail.
 - **No accounts needed.** A board is shared with an edit link and a view link whose secrets
   are stored only as hashes ([ADR-0003](docs/adr/0003-access-by-link.md)).
 
