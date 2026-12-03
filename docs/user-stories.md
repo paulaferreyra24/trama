@@ -1,0 +1,139 @@
+# User stories
+
+Status: `todo` · `doing` · `done`. A story is `done` only when its acceptance criteria (AC)
+were checked by running the system (CLAUDE.md §7); green tests alone mean `doing`.
+
+"Others" means the other people on the same board. "A normal connection" means a round
+trip under 150 ms.
+
+## Epic 1 — Boards and access
+
+### US-01 Create a board — `todo`
+
+As a facilitator, I want to create a board and get links to share, so that my team can join
+without creating accounts.
+
+- AC1: Creating a board needs only a title (1–80 characters) and returns an edit link and a
+  view link, each carrying its own random secret of at least 128 bits.
+- AC2: The creator also gets a facilitator key, kept in their browser, for locking and
+  deleting the board (US-11).
+- AC3: A link with a wrong or missing secret answers exactly like a board that does not
+  exist (404), so boards cannot be found by guessing.
+- AC4: Creating boards is rate limited per address (10 per hour).
+
+### US-02 Join a board — `todo`
+
+As a participant, I want to open the link and pick a name, so that others know who I am.
+
+- AC1: Joining asks for a display name (1–30 characters), remembered in this browser for the
+  next visit.
+- AC2: The current board appears within one second of opening the link on a normal connection.
+- AC3: The view link shows the board live, hides every editing control, and the server
+  rejects any change sent through it.
+- AC4: At most 50 people are on a board at once; the 51st is told the board is full.
+
+## Epic 2 — Notes
+
+### US-03 Add and edit notes — `todo`
+
+As a participant, I want to add sticky notes and edit their text, so that I can share ideas.
+
+- AC1: Double-clicking an empty spot creates a note there, with my name as its author.
+- AC2: A note holds up to 500 characters of plain text and has one of 6 colors.
+- AC3: My change shows on my screen at once and on others' within half a second on a
+  normal connection.
+- AC4: A board holds up to 500 notes; past that, adding a note is refused with a message.
+
+### US-04 Move and delete notes — `todo`
+
+As a participant, I want to drag notes around and delete them, so that we can group ideas.
+
+- AC1: Dragging a note moves it for everyone; others see it move while I drag, not only
+  where I drop it.
+- AC2: Deleting a note removes it for everyone.
+- AC3: A change someone makes to a note at the moment it is deleted is dropped quietly; it
+  does not bring the note back and does not show an error.
+
+### US-05 Same board for everyone — `todo`
+
+As a participant, I want changes made at the same time to settle the same way for everyone,
+so that we never end up looking at different boards.
+
+- AC1: When two people move the same note at once, everyone ends with it in the same place.
+- AC2: When two people edit the same note's text at once, everyone ends with the same text,
+  and the person whose text was replaced can see the note was changed by someone else.
+- AC3: A randomized simulation with delayed, reordered, duplicated and dropped messages and
+  reconnecting clients ends with every client equal to the server.
+
+### US-06 Keep working through a drop — `todo`
+
+As a participant on a flaky connection, I want my changes to survive a disconnection, so
+that I never lose or repeat work.
+
+- AC1: While disconnected I can keep editing; a banner says I am offline and how many
+  changes are waiting.
+- AC2: When the connection returns, waiting changes are sent and each is applied exactly
+  once — including one that reached the server before the drop but whose answer did not.
+- AC3: After reconnecting I get every change I missed without reloading the page.
+- AC4: Closing the tab while changes are waiting asks me to confirm first.
+
+## Epic 3 — Facilitation
+
+### US-07 See who is here — `todo`
+
+As a participant, I want to see who is on the board and where they are pointing, so that
+we can talk about the same note.
+
+- AC1: A list shows everyone on the board with their name and a color.
+- AC2: Other people's cursors move live with their name next to them.
+- AC3: Someone who closes the tab or loses connection disappears within 5 seconds.
+- AC4: While someone is typing in a note, others see their name on that note.
+
+### US-08 Vote on notes — `todo`
+
+As a participant, I want to vote for the notes I agree with, so that we can choose what to
+talk about first.
+
+- AC1: I can give each note one vote and take it back.
+- AC2: The count is right for everyone even when many people vote on the same note at once.
+- AC3: Voting twice on the same note, for example after a reconnect, still counts once.
+
+### US-09 Undo my changes — `todo`
+
+As a participant, I want to undo my last changes, so that a mistake is easy to fix.
+
+- AC1: Undo (Ctrl+Z) reverts my own last change, and repeating it goes further back; redo
+  (Ctrl+Shift+Z) reapplies it.
+- AC2: Undo never reverts someone else's change: if a person changed the same thing after
+  me, my undo of it is skipped and I am told why.
+- AC3: Undoing a deletion brings the note back for everyone, with its text, color and votes.
+
+### US-10 Export the board — `todo`
+
+As a facilitator, I want to download the board as Markdown, so that I can keep the result
+of the session.
+
+- AC1: The export lists the notes grouped by color, most voted first, with author and votes.
+- AC2: Note text is escaped so it cannot break the Markdown structure.
+
+### US-11 Lock and delete a board — `todo`
+
+As a facilitator, I want to close a board when the session ends, so that the result stays
+as it was.
+
+- AC1: With the facilitator key I can lock the board; everyone sees it become read-only at
+  once, and the server rejects changes while it is locked. I can unlock it again.
+- AC2: With the facilitator key I can delete the board; everyone on it is told and
+  disconnected, and its links answer 404.
+
+## Epic 4 — Operation
+
+### US-12 Run more than one server — `todo`
+
+As the person running Trama, I want to add a second server instance, so that one machine is
+not a limit and a restart does not end the session.
+
+- AC1: Two participants connected to different instances see each other's changes within
+  half a second.
+- AC2: Stopping one instance makes its clients reconnect to the other; no change is lost
+  or applied twice.
