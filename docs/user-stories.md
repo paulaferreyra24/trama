@@ -34,7 +34,7 @@ As a participant, I want to open the link and pick a name, so that others know w
 
 ## Epic 2 — Notes
 
-### US-03 Add and edit notes — `todo`
+### US-03 Add and edit notes — `doing`
 
 As a participant, I want to add sticky notes and edit their text, so that I can share ideas.
 
@@ -44,7 +44,7 @@ As a participant, I want to add sticky notes and edit their text, so that I can 
   normal connection.
 - AC4: A board holds up to 500 notes; past that, adding a note is refused with a message.
 
-### US-04 Move and delete notes — `todo`
+### US-04 Move and delete notes — `doing`
 
 As a participant, I want to drag notes around and delete them, so that we can group ideas.
 
@@ -54,7 +54,7 @@ As a participant, I want to drag notes around and delete them, so that we can gr
 - AC3: A change someone makes to a note at the moment it is deleted is dropped quietly; it
   does not bring the note back and does not show an error.
 
-### US-05 Same board for everyone — `todo`
+### US-05 Same board for everyone — `doing`
 
 As a participant, I want changes made at the same time to settle the same way for everyone,
 so that we never end up looking at different boards.
@@ -65,7 +65,15 @@ so that we never end up looking at different boards.
 - AC3: A randomized simulation with delayed, reordered, duplicated and dropped messages and
   reconnecting clients ends with every client equal to the server.
 
-### US-06 Keep working through a drop — `todo`
+  _M1: the rules live in `packages/board` and are covered by unit tests (`operations`,
+  `sequencer`, `replica`). AC3 is checked by `convergence.test.ts`: 9 seeded scenarios,
+  about 9,000 operations from up to 12 people over connections that drop about 450 times,
+  with late deliveries, repeats and snapshot catch-ups; every client ends equal to the server
+  and every operation is applied at most once, in its author's order. Injected bugs — the
+  server forgetting repeats or refusals, a client skipping its own confirmed operations,
+  `apply` using a random number — each make it fail. AC1 and AC2 wait for the web app (M3)._
+
+### US-06 Keep working through a drop — `doing`
 
 As a participant on a flaky connection, I want my changes to survive a disconnection, so
 that I never lose or repeat work.
@@ -76,6 +84,10 @@ that I never lose or repeat work.
   once — including one that reached the server before the drop but whose answer did not.
 - AC3: After reconnecting I get every change I missed without reloading the page.
 - AC4: Closing the tab while changes are waiting asks me to confirm first.
+
+  _M1: queueing, resending and exactly-once delivery are decided in `packages/board`
+  ([ADR-0004](adr/0004-exactly-once-operations.md)) and checked by the convergence
+  simulation. The connection and the banner come in M2 and M3._
 
 ## Epic 3 — Facilitation
 
