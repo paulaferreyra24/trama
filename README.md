@@ -3,7 +3,7 @@
 A realtime board for retrospectives and brainstorms. Open a link, pick a name, and add,
 move, edit and vote on sticky notes while everyone else's changes and cursors appear live.
 
-> **Status:** M0 — foundation: rules, docs, decisions, workspace and CI. Next: the board
+> **Status:** M0 done — rules, docs, decisions, workspace, layer rules and CI. Next: the board
 > model and its convergence simulation (M1). See the [roadmap](docs/roadmap.md).
 
 ## What it guarantees
