@@ -2,6 +2,17 @@
   --ink: #1d2433;
   --muted: #5d6679;
   --paper: #fbf8f2;
+  --line: #e4dfd4;
+  --accent: #3b5bdb;
+  --accent-ink: #ffffff;
+  --danger: #c92a2a;
+  --ok: #2b8a3e;
+  --note-yellow: #fff3a3;
+  --note-pink: #ffd1dc;
+  --note-blue: #cfe8ff;
+  --note-green: #d3f4cf;
+  --note-orange: #ffdcb5;
+  --note-purple: #e6d6ff;
   font-family:
     system-ui,
     -apple-system,
@@ -12,23 +23,389 @@
   background: var(--paper);
 }
 
+* {
+  box-sizing: border-box;
+}
+
 body {
   margin: 0;
 }
 
-.landing {
-  max-width: 36rem;
-  margin: 15vh auto 0;
-  padding: 0 1.5rem;
-  line-height: 1.5;
+button,
+input,
+textarea {
+  font: inherit;
+  color: inherit;
 }
 
-.landing h1 {
-  font-size: 2.5rem;
-  letter-spacing: -0.03em;
-  margin: 0 0 0.5rem;
+button {
+  cursor: pointer;
+  border: 1px solid var(--line);
+  background: #fff;
+  border-radius: 6px;
+  padding: 0.45rem 0.8rem;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+  font-weight: 600;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 .muted {
   color: var(--muted);
+}
+
+.problem {
+  color: var(--danger);
+}
+
+.brand {
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--ink);
+  text-decoration: none;
+  font-size: 1.1rem;
+}
+
+/* Single-column pages: home, name, messages */
+
+.page {
+  max-width: 38rem;
+  margin: 10vh auto 2rem;
+  padding: 0 1.5rem;
+  line-height: 1.5;
+}
+
+.page h1 {
+  font-size: 2.1rem;
+  letter-spacing: -0.03em;
+  line-height: 1.15;
+  margin: 1.25rem 0 0.5rem;
+}
+
+.loading {
+  text-align: center;
+  margin-top: 20vh;
+  color: var(--muted);
+}
+
+.create {
+  margin-top: 1.5rem;
+}
+
+.create label,
+.link-row label {
+  display: block;
+  font-weight: 600;
+  margin-bottom: 0.35rem;
+}
+
+.create-row,
+.link-field {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.create-row input,
+.link-field input {
+  flex: 1;
+  min-width: 0;
+  padding: 0.5rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+}
+
+.links {
+  display: grid;
+  gap: 1rem;
+  margin: 1.5rem 0;
+}
+
+/* The board */
+
+.board-page {
+  display: flex;
+  flex-direction: column;
+  height: 100vh;
+}
+
+.board-header {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.6rem 1rem;
+  border-bottom: 1px solid var(--line);
+  background: #fff;
+}
+
+.board-title {
+  font-size: 1.05rem;
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.spacer {
+  flex: 1;
+}
+
+.badge,
+.status {
+  font-size: 0.8rem;
+  border-radius: 999px;
+  padding: 0.15rem 0.6rem;
+  border: 1px solid var(--line);
+  white-space: nowrap;
+}
+
+.status::before {
+  content: "";
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  margin-right: 0.35rem;
+  background: var(--muted);
+}
+
+.status-online::before {
+  background: var(--ok);
+}
+
+.status-offline::before {
+  background: var(--danger);
+}
+
+.banner {
+  padding: 0.5rem 1rem;
+  background: #fff4e6;
+  border-bottom: 1px solid #ffd8a8;
+}
+
+.board-scroller {
+  flex: 1;
+  overflow: auto;
+  position: relative;
+}
+
+.surface {
+  position: relative;
+  background-color: var(--paper);
+  background-image: radial-gradient(#d9d3c6 1px, transparent 1px);
+  background-size: 24px 24px;
+}
+
+.surface.editable {
+  cursor: copy;
+}
+
+.empty-hint {
+  position: absolute;
+  left: 2rem;
+  top: 2rem;
+  margin: 0;
+  color: var(--muted);
+  pointer-events: none;
+}
+
+.note {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  padding: 0.7rem 0.75rem 0.5rem;
+  border-radius: 4px;
+  box-shadow:
+    0 1px 2px rgb(0 0 0 / 12%),
+    0 4px 10px rgb(0 0 0 / 6%);
+  cursor: default;
+  touch-action: none;
+  user-select: none;
+}
+
+.note.editable {
+  cursor: grab;
+}
+
+.note.dragging {
+  cursor: grabbing;
+  z-index: 10;
+  box-shadow:
+    0 6px 16px rgb(0 0 0 / 18%),
+    0 2px 4px rgb(0 0 0 / 12%);
+}
+
+.note-yellow {
+  background: var(--note-yellow);
+}
+.note-pink {
+  background: var(--note-pink);
+}
+.note-blue {
+  background: var(--note-blue);
+}
+.note-green {
+  background: var(--note-green);
+}
+.note-orange {
+  background: var(--note-orange);
+}
+.note-purple {
+  background: var(--note-purple);
+}
+
+.note-text {
+  flex: 1;
+  margin: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  line-height: 1.35;
+}
+
+.note-text.empty {
+  color: var(--muted);
+  font-style: italic;
+}
+
+.note-editor {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+
+.note-editor textarea {
+  flex: 1;
+  min-height: 90px;
+  resize: none;
+  border: none;
+  background: rgb(255 255 255 / 55%);
+  border-radius: 3px;
+  padding: 0.25rem;
+  line-height: 1.35;
+}
+
+.counter {
+  align-self: flex-end;
+  font-size: 0.7rem;
+  color: var(--muted);
+}
+
+.note-footer {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  align-items: center;
+  margin-top: 0.5rem;
+  font-size: 0.75rem;
+  color: var(--muted);
+}
+
+.overwritten {
+  color: var(--danger);
+  font-weight: 600;
+}
+
+.overwritten button {
+  padding: 0 0.3rem;
+  margin-left: 0.25rem;
+  font-size: 0.7rem;
+}
+
+.note-tools {
+  position: absolute;
+  top: -1.9rem;
+  left: 0;
+  display: none;
+  gap: 0.25rem;
+  padding: 0.2rem;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+
+/* Covers the space between the toolbar and the note, so moving up to it keeps the hover. */
+.note-tools::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: 0.5rem;
+}
+
+.note:hover .note-tools,
+.note:focus-within .note-tools {
+  display: flex;
+}
+
+.swatch {
+  width: 1.2rem;
+  height: 1.2rem;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid rgb(0 0 0 / 15%);
+}
+
+.swatch[aria-pressed="true"] {
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
+}
+
+.delete {
+  padding: 0 0.4rem;
+  line-height: 1.2rem;
+  color: var(--danger);
+}
+
+.toasts {
+  position: fixed;
+  right: 1rem;
+  bottom: 1rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 0.5rem;
+  max-width: 22rem;
+}
+
+.toast {
+  display: flex;
+  gap: 0.75rem;
+  align-items: flex-start;
+  background: var(--ink);
+  color: #fff;
+  padding: 0.6rem 0.75rem;
+  border-radius: 8px;
+  box-shadow: 0 4px 14px rgb(0 0 0 / 20%);
+}
+
+.toast button {
+  background: transparent;
+  border: none;
+  color: #fff;
+  padding: 0 0.25rem;
+}
+
+@media (max-width: 640px) {
+  .board-header {
+    flex-wrap: wrap;
+  }
+
+  .page h1 {
+    font-size: 1.7rem;
+  }
 }

@@ -8,7 +8,7 @@ trip under 150 ms.
 
 ## Epic 1 — Boards and access
 
-### US-01 Create a board — `doing`
+### US-01 Create a board — `done`
 
 As a facilitator, I want to create a board and get links to share, so that my team can join
 without creating accounts.
@@ -26,6 +26,11 @@ without creating accounts.
   board, and a 429 for the eleventh board in an hour. Keeping the facilitator key in the
   browser comes with the web client (M3)._
 
+  _M3: the home page creates a board, shows both links once with copy buttons, and keeps the
+  facilitator key in `localStorage`; a wrong link shows the same "Board not found" page as a
+  missing board. Checked in the browser and by the end-to-end tests, including the message
+  for the hourly limit._
+
 ### US-02 Join a board — `doing`
 
 As a participant, I want to open the link and pick a name, so that others know who I am.
@@ -41,9 +46,15 @@ As a participant, I want to open the link and pick a name, so that others know w
   for every change (checked against the running server); the 51st person gets `room-full`
   (unit test). The name prompt, the one-second load and hiding controls come in M3._
 
+  _M3: the name is asked once and remembered (end-to-end test reloads the page); opening a
+  link shows the board in 31–45 ms against a local production build; the view link hides
+  every editing control (end-to-end and in the browser). AC4 is still checked only by tests
+  (the server's `room-full` and the page's message), not by 51 real browsers, so the story
+  stays `doing`._
+
 ## Epic 2 — Notes
 
-### US-03 Add and edit notes — `doing`
+### US-03 Add and edit notes — `done`
 
 As a participant, I want to add sticky notes and edit their text, so that I can share ideas.
 
@@ -53,7 +64,12 @@ As a participant, I want to add sticky notes and edit their text, so that I can 
   normal connection.
 - AC4: A board holds up to 500 notes; past that, adding a note is refused with a message.
 
-### US-04 Move and delete notes — `doing`
+  _M3: double-click or "Add note" creates a note and opens it for typing; the text is sent
+  on Ctrl+Enter or when the field loses focus, Escape cancels. The end-to-end test measures
+  the note on the other screen in well under 500 ms. AC4: the page shows "This board is
+  full" (component test with 500 real notes)._
+
+### US-04 Move and delete notes — `done`
 
 As a participant, I want to drag notes around and delete them, so that we can group ideas.
 
@@ -63,7 +79,12 @@ As a participant, I want to drag notes around and delete them, so that we can gr
 - AC3: A change someone makes to a note at the moment it is deleted is dropped quietly; it
   does not bring the note back and does not show an error.
 
-### US-05 Same board for everyone — `doing`
+  _M3: a drag sends a move every 50 ms and the final position (ADR-0006); the end-to-end
+  test checks that the other browser sees the note move before the mouse is released, and
+  that deleting removes it everywhere. AC3: a session test moves a note being deleted and
+  checks no notice is shown._
+
+### US-05 Same board for everyone — `done`
 
 As a participant, I want changes made at the same time to settle the same way for everyone,
 so that we never end up looking at different boards.
@@ -82,7 +103,11 @@ so that we never end up looking at different boards.
   server forgetting repeats or refusals, a client skipping its own confirmed operations,
   `apply` using a random number — each make it fail. AC1 and AC2 wait for the web app (M3)._
 
-### US-06 Keep working through a drop — `doing`
+  _M3: AC1 — two browsers drag the same note at once and end with it in the same place.
+  AC2 — Ben edits a note while cut off, Ana edits it and is confirmed first; when Ben's
+  edit arrives Ana's note shows "Replaced by Ben" and a notice (end-to-end)._
+
+### US-06 Keep working through a drop — `done`
 
 As a participant on a flaky connection, I want my changes to survive a disconnection, so
 that I never lose or repeat work.
@@ -103,6 +128,12 @@ that I never lose or repeat work.
   restart is answered with `ack` and not applied again. An integration test runs three
   replicas over real sockets while one keeps dropping. The banner and the confirm on close
   come in M3._
+
+  _M3: end-to-end tests cut a browser's WebSocket with `routeWebSocket`: the banner counts
+  waiting changes, closing the tab asks first, and on reconnect everything is applied once —
+  including a change whose answer was dropped on the wire. Checked by hand too: stopping the
+  server, adding a note, starting it again; the page reconnected by itself and the log held
+  each operation once._
 
 ## Epic 3 — Facilitation
 

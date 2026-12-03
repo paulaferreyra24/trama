@@ -3,9 +3,9 @@
 A realtime board for retrospectives and brainstorms. Open a link, pick a name, and add,
 move, edit and vote on sticky notes while everyone else's changes and cursors appear live.
 
-> **Status:** M2 done — the realtime server: board links, the WebSocket protocol, and an
-> append-only operation log in PostgreSQL that survives restarts. Next: the web client (M3).
-> See the [roadmap](docs/roadmap.md).
+> **Status:** M3 done — create a board, share its links, and add, move, edit, recolor and
+> delete notes live with others, through dropped connections. Next: presence, votes, undo
+> and export (M4). See the [roadmap](docs/roadmap.md).
 
 ## What it guarantees
 
@@ -15,6 +15,10 @@ move, edit and vote on sticky notes while everyone else's changes and cursors ap
 - **No lost or doubled edits.** Changes made while offline are sent when the connection
   returns and applied exactly once, even if the first attempt reached the server
   ([ADR-0004](docs/adr/0004-exactly-once-operations.md)).
+- **Survives bad networks, tested on the wire.** End-to-end tests run several browsers on
+  one board and cut connections or drop the server's answers mid-change; every change still
+  arrives exactly once, and the page says what is waiting
+  ([ADR-0006](docs/adr/0006-web-client.md)).
 - **Tested by trying to break it.** A seeded simulation runs a dozen people making thousands
   of changes over connections that drop, deliver late and repeat themselves, and checks that
   every copy of the board ends equal to the server's and no change was applied twice. Bugs
@@ -43,6 +47,7 @@ docker compose up -d        # PostgreSQL on :5435
 npm run dev                 # server on :4000 and web app on http://localhost:5173
 npm run check               # format, lint, types, dependency rules, unit tests, build
 npm run test:integration    # adapters and the whole server against a real PostgreSQL
+npm run test:e2e            # several browsers on one board (Playwright, needs Docker)
 ```
 
 The server reads `PORT`, `HOST`, `DATABASE_URL` and `TRUST_PROXY` (set it to `true` behind a

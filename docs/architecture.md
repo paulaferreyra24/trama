@@ -156,3 +156,27 @@ Migrations are plain SQL files in `apps/server/migrations/`, applied in name ord
 under an advisory lock. Integration tests (`*.it.test.ts`, `npm run test:integration`) run
 the adapters and the whole server over real sockets against PostgreSQL in Docker
 (Testcontainers), including three clients converging while one keeps dropping.
+
+## Web client
+
+The browser side follows ADR-0006. `web/src/sync` is plain TypeScript; `web/src/ui` is React.
+
+| File               | Holds                                                                                      |
+| ------------------ | ------------------------------------------------------------------------------------------ |
+| `sync/session.ts`  | `BoardSession`: the socket, the replica, reconnecting with backoff, and an immutable state |
+| `sync/drag.ts`     | Sends a drag at most every 50 ms, and always its final position                            |
+| `sync/links.ts`    | `/b/<id>#<secret>` and the WebSocket address                                               |
+| `sync/identity.ts` | Name, participant id and facilitator keys in `localStorage`                                |
+| `sync/api.ts`      | `POST /api/boards` and `/api/boards/:id/open`                                              |
+| `ui/*`             | Pages and components; they read `session.state` with `useSyncExternalStore`                |
+
+Components never change notes: they call `session.do(op)` and render `state.board`, which
+is always `view(replica)`. The only state they keep is a gesture in progress — the position
+of a note being dragged, the text being typed. A connection that closes, or leaves changes
+unanswered for 5 seconds, is replaced after 0.5 s doubling to 10 s; fatal errors
+(`not-found`, `room-full`) end the session with a message instead.
+
+Tests at three levels: `session.test.ts` drives sessions against an in-memory server built
+on the real sequencer; component tests render the pages with that server; and the
+Playwright suite in `e2e/` starts PostgreSQL, the server and Vite, then runs several browser
+contexts on one board, cutting connections with `routeWebSocket`.
