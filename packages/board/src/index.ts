@@ -16,6 +16,7 @@ export {
   type Change,
   type Operation,
   type OperationType,
+  REJECTION_CODES,
   type RejectionCode,
   apply,
   check,
@@ -37,12 +38,14 @@ export {
 export {
   type CatchUp,
   type ClientId,
+  type ClientRecord,
   type Outcome,
   type Sequenced,
   type Sequencer,
   type Submission,
   catchUp,
   createSequencer,
+  restoreSequencer,
   submit,
 } from "./sequencer.ts";
 export { lengthOf, normalizeName, normalizeNoteText, normalizeTitle } from "./text.ts";

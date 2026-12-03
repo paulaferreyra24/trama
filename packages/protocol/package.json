@@ -1,0 +1,15 @@
+{
+  "name": "@trama/protocol",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@trama/board": "0.0.0"
+  }
+}

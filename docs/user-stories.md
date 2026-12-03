@@ -8,7 +8,7 @@ trip under 150 ms.
 
 ## Epic 1 — Boards and access
 
-### US-01 Create a board — `todo`
+### US-01 Create a board — `doing`
 
 As a facilitator, I want to create a board and get links to share, so that my team can join
 without creating accounts.
@@ -21,7 +21,12 @@ without creating accounts.
   exist (404), so boards cannot be found by guessing.
 - AC4: Creating boards is rate limited per address (10 per hour).
 
-### US-02 Join a board — `todo`
+  _M2: `POST /api/boards` and `POST /api/boards/:id/open`, checked against the running server:
+  a 43-character (256-bit) secret per link, a 404 identical for a wrong secret and a missing
+  board, and a 429 for the eleventh board in an hour. Keeping the facilitator key in the
+  browser comes with the web client (M3)._
+
+### US-02 Join a board — `doing`
 
 As a participant, I want to open the link and pick a name, so that others know who I am.
 
@@ -31,6 +36,10 @@ As a participant, I want to open the link and pick a name, so that others know w
 - AC3: The view link shows the board live, hides every editing control, and the server
   rejects any change sent through it.
 - AC4: At most 50 people are on a board at once; the 51st is told the board is full.
+
+  _M2: the server side. Joining sends the board in the welcome; a view link gets `read-only`
+  for every change (checked against the running server); the 51st person gets `room-full`
+  (unit test). The name prompt, the one-second load and hiding controls come in M3._
 
 ## Epic 2 — Notes
 
@@ -88,6 +97,12 @@ that I never lose or repeat work.
   _M1: queueing, resending and exactly-once delivery are decided in `packages/board`
   ([ADR-0004](adr/0004-exactly-once-operations.md)) and checked by the convergence
   simulation. The connection and the banner come in M2 and M3._
+
+  _M2: checked against the running server: after a restart a client joining with `since`
+  gets only what it missed, a newcomer gets everything, and a resend from before the
+  restart is answered with `ack` and not applied again. An integration test runs three
+  replicas over real sockets while one keeps dropping. The banner and the confirm on close
+  come in M3._
 
 ## Epic 3 — Facilitation
 

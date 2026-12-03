@@ -9,6 +9,16 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "fastify": "^5.12.8"
+    "@fastify/websocket": "^11.3.8",
+    "@trama/board": "0.0.0",
+    "@trama/protocol": "0.0.0",
+    "fastify": "^5.12.8",
+    "pg": "^8.23.1"
+  },
+  "devDependencies": {
+    "@testcontainers/postgresql": "^12.2.2",
+    "@types/pg": "^8.23.1",
+    "@types/ws": "^8.18.2",
+    "testcontainers": "^12.2.2"
   }
 }

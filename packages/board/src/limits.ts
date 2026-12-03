@@ -9,6 +9,8 @@ export const LIMITS = {
   canvas: { width: 8000, height: 6000 },
   /** Operations one client may have waiting for the server (ADR-0004). */
   pendingChanges: 1000,
+  /** Boards one address may create per hour (US-01 AC4). */
+  boardsPerHour: 10,
 } as const;
 
 /** The fixed palette a note can use (US-03 AC2). */

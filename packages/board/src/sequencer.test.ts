@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { LIMITS } from "./limits.ts";
 import type { Operation } from "./operations.ts";
-import { type Sequencer, type Submission, catchUp, createSequencer, submit } from "./sequencer.ts";
+import { emptyBoard } from "./model.ts";
+import {
+  type Sequencer,
+  type Submission,
+  catchUp,
+  createSequencer,
+  restoreSequencer,
+  submit,
+} from "./sequencer.ts";
 import { ANA, BRUNO, create } from "./testing/fixtures.ts";
 
 function sent(clientSeq: number, op: Operation, clientId = "tab-a", base = 0): Submission {
@@ -133,5 +141,52 @@ describe("catchUp", () => {
 
   it.each([1, 0, -1, 6, 1.5])("sends a snapshot when it cannot continue from %d", (since) => {
     expect(catchUp(s, since)).toEqual({ kind: "snapshot", board: s.board, seq: 5 });
+  });
+});
+
+describe("restoreSequencer", () => {
+  const live = run(
+    createSequencer({ retain: 3 }),
+    ...["n1", "n2", "n3", "n4", "n5"].map((id, i) => sent(i + 1, create(id))),
+    sent(6, { type: "note.delete", id: "nope" }),
+  );
+
+  it("continues exactly where the stored state left off", () => {
+    const stored = { board: live.board, boardSeq: 5, entries: live.log, retain: 3 };
+    const restored = restoreSequencer({ ...stored, clients: live.clients });
+
+    expect(restored).toEqual(live);
+    expect(submit(restored, sent(6, create("x")), ANA, 1).outcome).toEqual({
+      kind: "duplicate",
+      clientSeq: 6,
+      rejected: "note-gone",
+    });
+  });
+
+  it("replays the operations that came after the stored board", () => {
+    const early = run(createSequencer({ retain: 3 }), sent(1, create("n1")), sent(2, create("n2")));
+    const restored = restoreSequencer({
+      board: early.board,
+      boardSeq: 2,
+      entries: live.log,
+      retain: 3,
+      clients: live.clients,
+    });
+
+    expect(restored.board).toEqual(live.board);
+    expect(restored.seq).toBe(5);
+  });
+
+  it("refuses a log with a hole in it", () => {
+    const holed = [live.log[0], live.log[2]].filter((entry) => entry !== undefined);
+    expect(() =>
+      restoreSequencer({
+        board: emptyBoard(),
+        boardSeq: 2,
+        entries: holed,
+        retain: 3,
+        clients: new Map(),
+      }),
+    ).toThrow("jumps from 3 to 5");
   });
 });
