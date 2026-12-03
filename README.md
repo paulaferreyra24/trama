@@ -3,8 +3,9 @@
 A realtime board for retrospectives and brainstorms. Open a link, pick a name, and add,
 move, edit and vote on sticky notes while everyone else's changes and cursors appear live.
 
-> **Status:** M1 done — the board model, the server's sequencer and the client's rebase, checked
-> by a convergence simulation. Next: the realtime server (M2). See the [roadmap](docs/roadmap.md).
+> **Status:** M2 done — the realtime server: board links, the WebSocket protocol, and an
+> append-only operation log in PostgreSQL that survives restarts. Next: the web client (M3).
+> See the [roadmap](docs/roadmap.md).
 
 ## What it guarantees
 
@@ -19,6 +20,9 @@ move, edit and vote on sticky notes while everyone else's changes and cursors ap
   every copy of the board ends equal to the server's and no change was applied twice. Bugs
   injected on purpose — forgetting repeats, skipping a confirmation, a random number in
   `apply` — each make it fail.
+- **Nothing seen is ever lost.** Every change is committed to an append-only log in
+  PostgreSQL before anyone is told about it; triggers refuse edits, deletions and holes in
+  the log ([ADR-0005](docs/adr/0005-storage-and-live-rooms.md)).
 - **No accounts needed.** A board is shared with an edit link and a view link whose secrets
   are stored only as hashes ([ADR-0003](docs/adr/0003-access-by-link.md)).
 
@@ -31,13 +35,18 @@ in [docs/architecture.md](docs/architecture.md).
 
 ## Run it
 
-Needs Node 24.
+Needs Node 24 and Docker.
 
 ```bash
 npm ci
-npm run check      # format, lint, types, dependency rules, unit tests, build
-npm run dev        # server on :4000 and web app on http://localhost:5173
+docker compose up -d        # PostgreSQL on :5435
+npm run dev                 # server on :4000 and web app on http://localhost:5173
+npm run check               # format, lint, types, dependency rules, unit tests, build
+npm run test:integration    # adapters and the whole server against a real PostgreSQL
 ```
+
+The server reads `PORT`, `HOST`, `DATABASE_URL` and `TRUST_PROXY` (set it to `true` behind a
+reverse proxy) and applies its migrations at start.
 
 ## Docs
 

@@ -48,13 +48,13 @@ These rules are enforced by dependency-cruiser (`.dependency-cruiser.cjs`) as pa
 
 ## Where each guarantee lives
 
-| Guarantee (vision)       | Where                                                                                                                                                                 |
-| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Everyone converges       | `apply` in `packages/board` is deterministic; the server's sequence is the only order; clients rebase pending operations on top of it                                 |
-| No lost or doubled edits | `clientId` + `clientSeq` on every operation; the server acknowledges a repeat with its original sequence number; clients resend pending operations after reconnecting |
-| Feels instant            | Pending operations are applied locally before the server answers                                                                                                      |
-| History is kept          | Append-only op log; snapshots are a cache that can be rebuilt from it                                                                                                 |
-| Scales out               | One sequencer per board, shared through PostgreSQL (M5)                                                                                                               |
+| Guarantee (vision)       | Where                                                                                                                                                                                                     |
+| ------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Everyone converges       | `apply` in `packages/board` is deterministic; the server's sequence is the only order; clients rebase pending operations on top of it                                                                     |
+| No lost or doubled edits | `clientId` + `clientSeq` on every operation; the server answers a repeat with `ack` or its original refusal, and storage refuses to apply one twice; clients resend pending operations after reconnecting |
+| Feels instant            | Pending operations are applied locally before the server answers                                                                                                                                          |
+| History is kept          | Append-only op log; snapshots are a cache that can be rebuilt from it                                                                                                                                     |
+| Scales out               | One sequencer per board, shared through PostgreSQL (M5)                                                                                                                                                   |
 
 ## The board model
 
@@ -76,21 +76,83 @@ operation can bring a note back.
 `convergence.test.ts` runs the sequencer and a dozen replicas over a simulated network and
 checks that they agree at the end; see US-05 AC3 for what it covers.
 
-## Sync protocol (sketch)
+## HTTP API
 
-Messages are JSON over one WebSocket per tab, validated by `@trama/protocol` on both ends.
-The message contents are fixed by `packages/board`; the framing and validation by M2.
+| Route                       | Body         | Answers                                                                               |
+| --------------------------- | ------------ | ------------------------------------------------------------------------------------- |
+| `POST /api/boards`          | `{ title }`  | `201 { id, title, editSecret, viewSecret, facilitatorKey }`, `400`, `429` (US-01 AC4) |
+| `POST /api/boards/:id/open` | `{ secret }` | `200 { title, role }`, or `404` for a missing board and a wrong secret alike          |
+| `GET /api/health`           | —            | `200 { status: "ok" }`                                                                |
+
+Secrets are shown once and stored only as SHA-256 hashes, compared in constant time; a
+link carries its secret in the URL fragment, which browsers never send (ADR-0003). The
+creation limit counts a hash of the client address, never the address itself.
+
+## Sync protocol
+
+Messages are JSON over one WebSocket per tab (`/ws`), validated by `@trama/protocol` on both
+ends. The contents come from `packages/board`; `@trama/protocol` adds framing and zod schemas
+that bound every size.
 
 ```
-client → server   join     { board, secret, participant, name, since }
-server → client   welcome  { catch-up: operations after `since`, or a snapshot; role }
-client → server   op       { clientId, clientSeq, base, op }
-server → all      applied  { seq, clientId, clientSeq, base, author, at, op }
-server → client   ack      { clientSeq }                     (a repeat of an applied operation)
-server → client   rejected { clientSeq, code }               (refused, or a repeat of a refused one)
-both              presence { cursor, editing }               (not stored, not sequenced; M4)
+client → server   join     { board, secret, participant, clientId, since }
+server → client   welcome  { role, title, catchUp }       catchUp: operations after `since`, or a snapshot
+client → server   op       { clientSeq, base, op }
+server → all      applied  { entry: { seq, clientId, clientSeq, base, change } }
+server → client   ack      { clientSeq }                  a repeat of an applied operation
+server → client   rejected { clientSeq, code }            refused, or a repeat of a refused one
+server → client   error    { code }                       then the socket closes with 4000 + index
+both              presence { cursor, editing }            not stored, not sequenced (M4)
 ```
 
 An `applied` message is also the acknowledgement for its author: a client recognises its
 own operation by `clientId` and `clientSeq`. Any outcome for operation `n` settles every
 waiting operation up to `n` (ADR-0004).
+
+Errors end the connection. `unavailable` (storage failed) and `too-fast` are worth a
+reconnect; the others are not:
+
+| Code              | Close | When                                                                 |
+| ----------------- | ----- | -------------------------------------------------------------------- |
+| `invalid-message` | 4000  | Not JSON, not a known message, a binary frame, or over 64 KiB        |
+| `not-joined`      | 4001  | An operation before `join`                                           |
+| `already-joined`  | 4002  | A second `join` on the same connection                               |
+| `not-found`       | 4003  | No such board, or the wrong secret — the same answer on purpose      |
+| `invalid-name`    | 4004  | A display name outside 1–30 characters                               |
+| `room-full`       | 4005  | 50 people already on the board (US-02 AC4)                           |
+| `too-fast`        | 4006  | More than 30 frames per second on average (bursts of 60 are fine)    |
+| `unavailable`     | 4007  | An outcome could not be stored; every connection on the board closes |
+
+A connection that misses a ping for 30 seconds is closed. Frames from one connection are
+handled one at a time, so an operation never overtakes the `join` before it.
+
+## Live rooms and storage
+
+`application/rooms.ts` keeps one room per live board (ADR-0005): its sequencer and the
+people on it. Joins, operations and leaves on a room run one at a time. For every operation
+the room asks the pure sequencer for the outcome, writes it to PostgreSQL, and only after the
+commit updates memory and broadcasts. If a write fails, everyone on the board is closed with
+`unavailable` and the room is dropped; the next join reloads it from the database.
+
+```
+boards          id, title, edit/view/facilitator hashes, created_at
+operations      (board_id, seq) primary key, client_id, client_seq, base, author, at, op (jsonb)
+board_clients   last client_seq per client — every lower one was processed
+rejections      refused client_seq and code, within the last 1000 per client
+snapshots       board as JSON every 100 operations; the latest three are kept
+board_creations address hash and time, for the hourly creation limit
+```
+
+The database holds the same guarantees as the sequencer, so a bug or a second process cannot
+break them silently:
+
+- `operations` is append-only: a trigger refuses `UPDATE`, `TRUNCATE` and `DELETE`, except a
+  delete that cascades from deleting the board.
+- A second trigger refuses a sequence number that is not the next one, so the log has no holes.
+- Storing an outcome moves the client's `last_client_seq` forward by exactly one, and a new
+  client must start at 1; anything else rolls the transaction back.
+
+Migrations are plain SQL files in `apps/server/migrations/`, applied in name order at start
+under an advisory lock. Integration tests (`*.it.test.ts`, `npm run test:integration`) run
+the adapters and the whole server over real sockets against PostgreSQL in Docker
+(Testcontainers), including three clients converging while one keeps dropping.
