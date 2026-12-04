@@ -29,12 +29,13 @@ packages/board/        # domain: board, notes, operations, apply, limits — no 
 packages/protocol/     # WebSocket messages and zod schemas, shared by server and web
 apps/server/src/
 ├── application/       # use cases + ports.ts
-├── infrastructure/    # adapters: PostgreSQL, clock, random ids
+├── infrastructure/    # adapters: PostgreSQL, the bus between instances, clock, random ids
 └── api/               # Fastify HTTP + WebSocket protocol (composition root)
 apps/web/src/
 ├── sync/              # sync engine: connection, pending queue, rebase — no React
 └── ui/                # React components
-e2e/                   # Playwright: several browsers against the server and PostgreSQL
+e2e/                   # Playwright: several browsers against two instances and PostgreSQL
+scripts/               # dev balancer, two instances for development, load test
 ```
 
 | #      | Rule                                                                                                                 | Enforced                    |
