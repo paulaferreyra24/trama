@@ -22,7 +22,7 @@ export class Facilitate {
     if (board === null) {
       return false;
     }
-    await this.#rooms.lock(board.id, board.title, locked);
+    await this.#rooms.lock(board.id, locked);
     return true;
   }
 
@@ -32,7 +32,7 @@ export class Facilitate {
     if (board === null) {
       return false;
     }
-    await this.#rooms.delete(board.id, board.title);
+    await this.#rooms.delete(board.id);
     return true;
   }
 

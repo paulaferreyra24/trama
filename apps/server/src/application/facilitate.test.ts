@@ -18,7 +18,7 @@ beforeEach(async () => {
   boards = new MemoryBoards();
   const secrets = new FakeSecrets();
   const clock = new FixedClock();
-  const rooms = new Rooms({ boards, log: new MemoryLog(), secrets, clock });
+  const rooms = new Rooms({ boards, log: new MemoryLog({ boards }), secrets, clock });
   facilitate = new Facilitate({ boards, secrets, rooms });
   const created = await new CreateBoard({
     boards,

@@ -97,7 +97,7 @@ describe("app", () => {
     const boards = new MemoryBoards();
     const secrets = new FakeSecrets();
     const clock = new FixedClock();
-    log = new MemoryLog();
+    log = new MemoryLog({ boards });
     const rooms = new Rooms({ boards, log, secrets, clock });
     app = buildApp({
       logger: false,

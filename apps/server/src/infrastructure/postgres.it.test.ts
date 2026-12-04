@@ -7,6 +7,7 @@ import {
   toSnapshot,
 } from "@trama/board";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import type { Outcome } from "../application/ports.ts";
 import { RETAIN, SNAPSHOT_EVERY } from "../application/rooms.ts";
 import { migrate } from "./database.ts";
 import { PostgresBoards, PostgresCreations, PostgresOperationLog } from "./postgres.ts";
@@ -53,6 +54,10 @@ describe("PostgreSQL storage", () => {
     return id;
   }
 
+  /** Stores an outcome as given, whatever the board looks like. */
+  const store = (boardId: string, outcome: Outcome): Promise<boolean> =>
+    log.write(boardId, { seq: 0, clientId: "test" }, () => outcome);
+
   /** Decides each operation with the sequencer and writes the outcome, the way Rooms does. */
   async function play(
     boardId: string,
@@ -70,9 +75,9 @@ describe("PostgreSQL storage", () => {
       );
       if (outcome.kind === "applied") {
         const snapshot = outcome.entry.seq % SNAPSHOT_EVERY === 0 ? sequencer.board : null;
-        await log.write(boardId, { kind: "applied", entry: outcome.entry, snapshot });
+        await store(boardId, { kind: "applied", entry: outcome.entry, snapshot });
       } else if (outcome.kind === "rejected") {
-        await log.write(boardId, { kind: "rejected", clientId, clientSeq, code: outcome.code });
+        await store(boardId, { kind: "rejected", clientId, clientSeq, code: outcome.code });
       } else {
         throw new Error(`unexpected ${outcome.kind}`);
       }
@@ -237,13 +242,13 @@ describe("PostgreSQL storage", () => {
       const stranger = { ...outcome.entry, clientId: "new", clientSeq: 2 };
 
       await expect(
-        log.write(boardId, { kind: "applied", entry: skipped, snapshot: null }),
+        store(boardId, { kind: "applied", entry: skipped, snapshot: null }),
       ).rejects.toThrow(/not at 2/);
       await expect(
-        log.write(boardId, { kind: "applied", entry: stranger, snapshot: null }),
+        store(boardId, { kind: "applied", entry: stranger, snapshot: null }),
       ).rejects.toThrow(/not at 1/);
       await expect(
-        log.write(boardId, { kind: "rejected", clientId: "ana", clientSeq: 1, code: "note-gone" }),
+        store(boardId, { kind: "rejected", clientId: "ana", clientSeq: 1, code: "note-gone" }),
       ).rejects.toThrow(/not at 0/);
       expect(await count("operations", boardId)).toBe(1);
       expect(await count("rejections", boardId)).toBe(0);

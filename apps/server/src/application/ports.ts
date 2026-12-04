@@ -1,5 +1,5 @@
 import type { Board, ClientId, ClientRecord, RejectionCode, Sequenced } from "@trama/board";
-import type { ErrorCode, ServerFrame } from "@trama/protocol";
+import type { ErrorCode, Presence, ServerFrame } from "@trama/protocol";
 
 /** Epoch milliseconds. The only way the server learns the time (R5 extends to use cases). */
 export interface Clock {
@@ -29,8 +29,9 @@ export interface StoredBoard {
 export interface Boards {
   create(board: StoredBoard): Promise<void>;
   find(id: string): Promise<StoredBoard | null>;
+  /** Ordered with the board's writes, and announced as `locked` (ADR-0009, ADR-0010). */
   setLocked(id: string, locked: boolean): Promise<void>;
-  /** Deletes the board and, with it, its whole log. */
+  /** Deletes the board and, with it, its whole log; announced as `deleted`. */
   delete(id: string): Promise<void>;
 }
 
@@ -66,9 +67,66 @@ export type Outcome =
       readonly code: RejectionCode;
     };
 
+/** What other instances stored since a room last looked (ADR-0010). */
+export interface Missed {
+  /** Operations after the room's position, in order. */
+  readonly entries: readonly Sequenced[];
+  /** The stored record of the client whose operation is being decided; null if it has none. */
+  readonly client: ClientRecord | null;
+  readonly locked: boolean;
+}
+
 export interface OperationLog {
   load(boardId: string, retain: number): Promise<StoredRoom>;
-  write(boardId: string, outcome: Outcome): Promise<void>;
+  /** Operations stored after `seq`, in order. */
+  since(boardId: string, seq: number): Promise<readonly Sequenced[]>;
+  /**
+   * One transaction under the board's write lock: reads what was stored after `after.seq`
+   * and `after.clientId`'s record, lets `decide` choose an outcome on that up-to-date
+   * board, stores it and announces an applied one as `applied`. Returns false, deciding
+   * nothing, if the board no longer exists.
+   */
+  write(
+    boardId: string,
+    after: { readonly seq: number; readonly clientId: ClientId },
+    decide: (missed: Missed) => Outcome | null,
+  ): Promise<boolean>;
+}
+
+/**
+ * What instances tell each other (ADR-0010). Stored changes are announced by the adapters
+ * that store them; the rest by the rooms. `resync` is local: the channel was down for a while.
+ */
+export type Announcement =
+  | { readonly type: "applied"; readonly board: string; readonly seq: number }
+  | { readonly type: "locked"; readonly board: string; readonly locked: boolean }
+  | { readonly type: "deleted"; readonly board: string }
+  | {
+      readonly type: "presence";
+      readonly board: string;
+      readonly from: string;
+      readonly presence: Presence;
+    }
+  | {
+      readonly type: "left";
+      readonly board: string;
+      readonly from: string;
+      readonly clientId: ClientId;
+    }
+  /** Some of the people an instance holds on a board, sent every few seconds. */
+  | {
+      readonly type: "people";
+      readonly board: string;
+      readonly from: string;
+      readonly people: readonly Presence[];
+    }
+  /** An instance just loaded a board and asks the others who is on it. */
+  | { readonly type: "hello"; readonly board: string; readonly from: string }
+  | { readonly type: "resync" };
+
+export interface Bus {
+  /** Fire and forget: presence is worthless a moment later, so a lost one is not retried. */
+  publish(announcement: Announcement): void;
 }
 
 /** One connection, as the application sees it. */
