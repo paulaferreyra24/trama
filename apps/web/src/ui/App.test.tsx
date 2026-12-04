@@ -264,6 +264,186 @@ describe("BoardView", () => {
     expect(session.state.board.notes.size).toBe(500);
   });
 
+  it("shows who is here, where they point and who is typing in which note (US-07)", () => {
+    const ben = { id: "ben", name: "Ben" };
+    server.people = [{ clientId: "ben-tab", person: ben, cursor: { x: 40, y: 50 }, editing: null }];
+    show();
+    const mine = server.last;
+    addFromServer("n1", "Plan");
+
+    act(() => {
+      mine.deliver({
+        type: "presence",
+        clientId: "ben-tab",
+        person: ben,
+        cursor: { x: 60, y: 70 },
+        editing: "n1",
+      });
+    });
+
+    expect(screen.getByRole("list", { name: "On this board: Ana (you), Ben" })).toBeDefined();
+    expect(screen.getByRole("article", { name: "Note by Ben" }).textContent).toContain(
+      "Ben is typing…",
+    );
+    const cursor = document.querySelector<HTMLElement>(".cursor");
+    expect(cursor?.textContent).toBe("Ben");
+    expect(cursor?.style.transform).toBe("translate(60px, 70px)");
+
+    act(() => {
+      mine.deliver({ type: "left", clientId: "ben-tab" });
+    });
+    expect(screen.getByRole("list", { name: "On this board: Ana (you)" })).toBeDefined();
+    expect(document.querySelector(".cursor")).toBeNull();
+  });
+
+  it("tells the others where I point and which note I type in", () => {
+    show();
+
+    fireEvent.pointerMove(screen.getByLabelText("Board"), { clientX: 30, clientY: 40 });
+    fireEvent.click(screen.getByRole("button", { name: "Add note" }));
+    act(() => {
+      server.process();
+    });
+
+    const id = [...session.state.board.notes.keys()][0];
+    expect(server.last.presence).toEqual([
+      { cursor: { x: 30, y: 40 }, editing: null },
+      { cursor: { x: 30, y: 40 }, editing: id },
+    ]);
+  });
+
+  it("gives a note my vote and takes it back (US-08 AC1)", () => {
+    show();
+    addFromServer("n1", "Plan");
+
+    fireEvent.click(screen.getByRole("button", { name: "Vote (0 votes)" }));
+    act(() => {
+      server.process();
+    });
+    expect(server.state.board.notes.get("n1")?.votes).toEqual(["ana"]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Take back my vote (1 vote)" }));
+    act(() => {
+      server.process();
+    });
+    expect(server.state.board.notes.get("n1")?.votes).toEqual([]);
+  });
+
+  it("shows votes on a view link without letting it vote", () => {
+    show("view");
+    addFromServer("n1", "Plan");
+
+    expect(screen.queryByRole("button", { name: /vote/i })).toBeNull();
+  });
+
+  it("downloads the board as Markdown (US-10)", async () => {
+    const files: Blob[] = [];
+    vi.stubGlobal("URL", {
+      createObjectURL: (blob: Blob) => {
+        files.push(blob);
+        return "blob:board";
+      },
+      revokeObjectURL: vi.fn(),
+    });
+    const click = vi
+      .spyOn(HTMLAnchorElement.prototype, "click")
+      .mockImplementation(() => undefined);
+    show();
+    addFromServer("n1", "Ship *it*");
+
+    fireEvent.click(screen.getByRole("button", { name: "Export" }));
+
+    expect(click).toHaveBeenCalledOnce();
+    expect(click.mock.contexts[0]).toMatchObject({ download: "retro.md" });
+    const markdown = await files[0]?.text();
+    expect(markdown).toContain("# Retro");
+    expect(markdown).toContain("Ship \\*it\\*");
+    click.mockRestore();
+  });
+
+  it("undoes with Ctrl+Z and redoes with Ctrl+Shift+Z, but not while typing (US-09 AC1)", () => {
+    show();
+    fireEvent.click(screen.getByRole("button", { name: "Add note" }));
+    const text = screen.getByLabelText("Note text");
+
+    fireEvent.keyDown(text, { key: "z", ctrlKey: true });
+    expect(session.state.board.notes.size).toBe(1);
+
+    fireEvent.keyDown(text, { key: "Escape" });
+    act(() => {
+      fireEvent.keyDown(window, { key: "z", ctrlKey: true });
+    });
+    expect(screen.queryByRole("article")).toBeNull();
+
+    act(() => {
+      fireEvent.keyDown(window, { key: "Z", ctrlKey: true, shiftKey: true });
+    });
+    expect(screen.getAllByRole("article")).toHaveLength(1);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Redo" }).disabled).toBe(true);
+  });
+
+  it("turns read-only for everyone while the board is locked (US-11 AC1)", () => {
+    show();
+    addFromServer("n1", "Plan");
+
+    act(() => {
+      server.connections[0]?.deliver({ type: "locked", locked: true });
+    });
+
+    expect(screen.getByText(/The facilitator locked this board/)).toBeDefined();
+    expect(screen.queryByRole("button", { name: "Add note" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /vote/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Lock" })).toBeNull();
+  });
+
+  it("gives the facilitator lock, unlock and delete, and asks before deleting", async () => {
+    const facilitator = {
+      lock: vi.fn(() => Promise.resolve("ok" as const)),
+      remove: vi.fn(() => Promise.resolve("network" as const)),
+    };
+    server.role = "edit";
+    session = new BoardSession({
+      board: "b1",
+      secret: "s",
+      me: { id: "ana", name: "Ana" },
+      clientId: "ana-tab",
+      connect: server.connect,
+    });
+    render(<BoardView session={session} facilitator={facilitator} />);
+    act(() => {
+      session.start();
+      server.last.open();
+      server.process();
+    });
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Lock" }));
+      await Promise.resolve();
+    });
+    expect(facilitator.lock).toHaveBeenCalledWith(true);
+
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal("confirm", confirm);
+    fireEvent.click(screen.getByRole("button", { name: "Delete board" }));
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(facilitator.remove).not.toHaveBeenCalled();
+
+    confirm.mockReturnValue(true);
+    fireEvent.click(screen.getByRole("button", { name: "Delete board" }));
+    expect(facilitator.remove).toHaveBeenCalledOnce();
+    expect(await screen.findByText(/Could not delete the board/)).toBeDefined();
+  });
+
+  it("says the board was deleted (US-11 AC2)", () => {
+    show();
+
+    act(() => {
+      server.last.fail("deleted");
+    });
+
+    expect(screen.getByRole("heading", { name: "This board was deleted" })).toBeDefined();
+  });
+
   it("shows why a board cannot be opened", () => {
     server.refuse = "room-full";
     show();

@@ -313,6 +313,31 @@ button.primary {
   color: var(--muted);
 }
 
+.votes {
+  margin-left: auto;
+  padding: 0 0.45rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  line-height: 1.3rem;
+  color: var(--ink);
+}
+
+button.votes {
+  border: 1px solid rgb(0 0 0 / 15%);
+  background: rgb(255 255 255 / 55%);
+}
+
+button.votes.voted {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.typing {
+  font-style: italic;
+  color: var(--ink);
+}
+
 .overwritten {
   color: var(--danger);
   font-weight: 600;
@@ -408,4 +433,83 @@ button.primary {
   .page h1 {
     font-size: 1.7rem;
   }
+}
+
+/* Presence (US-07): who is here, and where they point. */
+.people {
+  display: flex;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.person {
+  display: grid;
+  place-items: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  margin-left: -0.35rem;
+  border: 2px solid #fff;
+  border-radius: 50%;
+  color: #fff;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.person:first-child {
+  margin-left: 0;
+}
+
+.person.more {
+  background: var(--muted);
+}
+
+.cursor {
+  position: absolute;
+  left: 0;
+  top: 0;
+  z-index: 20;
+  pointer-events: none;
+  transition: transform 100ms linear;
+}
+
+.cursor svg {
+  display: block;
+}
+
+.cursor-name {
+  position: absolute;
+  left: 14px;
+  top: 16px;
+  padding: 0.05rem 0.4rem;
+  border-radius: 4px;
+  color: #fff;
+  font-size: 0.7rem;
+  white-space: nowrap;
+}
+
+.history {
+  display: flex;
+  gap: 0.25rem;
+}
+
+.history button {
+  padding: 0.2rem 0.55rem;
+  font-size: 1rem;
+  line-height: 1;
+}
+
+.facilitator {
+  display: flex;
+  gap: 0.35rem;
+}
+
+button.danger {
+  color: var(--danger);
+  border-color: #f1b0b0;
+}
+
+.banner.locked {
+  background: #edf2ff;
+  border-bottom-color: #bac8ff;
 }

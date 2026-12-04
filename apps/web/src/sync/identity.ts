@@ -65,4 +65,12 @@ export class Identity {
   rememberFacilitatorKey(board: string, key: string): void {
     write(this.#storage, facilitatorKeyOf(board), key);
   }
+
+  forgetFacilitatorKey(board: string): void {
+    try {
+      this.#storage.removeItem(facilitatorKeyOf(board));
+    } catch {
+      // Nothing to forget.
+    }
+  }
 }

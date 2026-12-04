@@ -1,6 +1,14 @@
 import { type Operation, toSnapshot } from "@trama/board";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { BoardSession, FIRST_BACKOFF_MS, MAX_BACKOFF_MS, STALL_MS } from "./session.ts";
+import {
+  BoardSession,
+  CURSOR_INTERVAL_MS,
+  DRAG_QUIET_MS,
+  FIRST_BACKOFF_MS,
+  KEEPALIVE_MS,
+  MAX_BACKOFF_MS,
+  STALL_MS,
+} from "./session.ts";
 import { FakeServer } from "./testing/fake-server.ts";
 
 const create = (id: string, text = ""): Operation => ({
@@ -259,5 +267,229 @@ describe("BoardSession", () => {
     vi.advanceTimersByTime(60_000);
 
     expect(server.connections).toHaveLength(1);
+  });
+  describe("presence (US-07)", () => {
+    const ben = { id: "ben", name: "Ben" };
+
+    /** What the server has heard from the last connection, after handling it. */
+    function heard() {
+      server.process();
+      return server.last.presence;
+    }
+
+    it("lists everyone else on the board and follows them as they come and go", () => {
+      server.people = [
+        { clientId: "ben-tab", person: ben, cursor: { x: 1, y: 2 }, editing: null },
+        { clientId: "ana-tab", person: { id: "ana", name: "ana" }, cursor: null, editing: null },
+      ];
+      const session = open("ana");
+      expect([...session.state.people.keys()]).toEqual(["ben-tab"]);
+
+      server.last.deliver({
+        type: "presence",
+        clientId: "cy-tab",
+        person: { id: "cy", name: "Cy" },
+        cursor: null,
+        editing: "n1",
+      });
+      server.last.deliver({ type: "left", clientId: "ben-tab" });
+
+      expect([...session.state.people.values()]).toEqual([
+        { clientId: "cy-tab", person: { id: "cy", name: "Cy" }, cursor: null, editing: "n1" },
+      ]);
+    });
+
+    it("forgets who was here while offline", () => {
+      server.people = [{ clientId: "ben-tab", person: ben, cursor: null, editing: null }];
+      const session = open();
+
+      server.last.cut();
+
+      expect(session.state.people.size).toBe(0);
+    });
+
+    it("sends my cursor at once, then at most every 100 ms, always the latest", () => {
+      const session = open();
+
+      session.point({ x: 1, y: 1 });
+      session.point({ x: 2, y: 2 });
+      session.point({ x: 3, y: 3 });
+      expect(heard()).toEqual([{ cursor: { x: 1, y: 1 }, editing: null }]);
+
+      vi.advanceTimersByTime(CURSOR_INTERVAL_MS);
+      expect(heard().at(-1)).toEqual({ cursor: { x: 3, y: 3 }, editing: null });
+      expect(heard()).toHaveLength(2);
+    });
+
+    it("keeps saying it is here, so the server does not drop it", () => {
+      open();
+
+      vi.advanceTimersByTime(KEEPALIVE_MS * 3);
+
+      expect(heard()).toHaveLength(3);
+    });
+
+    it("hides my cursor while I drag a note", () => {
+      const session = open();
+      session.do(create("n1"));
+      session.point({ x: 5, y: 5 });
+
+      session.do({ type: "note.move", id: "n1", x: 300, y: 300 });
+      session.point({ x: 310, y: 310 });
+      vi.advanceTimersByTime(CURSOR_INTERVAL_MS);
+      expect(heard().map((p) => p.cursor)).toEqual([{ x: 5, y: 5 }, null]);
+
+      vi.advanceTimersByTime(DRAG_QUIET_MS);
+      session.point({ x: 320, y: 320 });
+      expect(heard().at(-1)?.cursor).toEqual({ x: 320, y: 320 });
+    });
+
+    it("says which note I am typing in, but never from a view link", () => {
+      const editor = open("ana");
+      editor.editing("n1");
+      expect(heard()).toEqual([{ cursor: null, editing: "n1" }]);
+
+      server.role = "view";
+      const viewer = open("ben");
+      viewer.point({ x: 1, y: 1 });
+      viewer.editing("n1");
+      expect(heard().map((p) => p.editing)).toEqual([null, null]);
+    });
+
+    it("tells the others again where I am after reconnecting", () => {
+      const session = open();
+      session.editing("n1");
+      server.last.cut();
+
+      reconnect();
+
+      expect(heard()).toEqual([{ cursor: null, editing: "n1" }]);
+    });
+  });
+  describe("undo and redo (US-09)", () => {
+    it("undoes my changes newest first, and redoes them (AC1)", () => {
+      const ana = open();
+      ana.do(create("n1"));
+      ana.do({ type: "note.edit", id: "n1", text: "Plan" });
+
+      ana.undo();
+      expect(ana.state.board.notes.get("n1")?.text).toBe("");
+      ana.undo();
+      expect(ana.state.board.notes.has("n1")).toBe(false);
+      expect(ana.state).toMatchObject({ canUndo: false, canRedo: true });
+
+      ana.redo();
+      ana.redo();
+      server.process();
+      expect(server.state.board.notes.get("n1")?.text).toBe("Plan");
+      expect(ana.state).toMatchObject({ canUndo: true, canRedo: false });
+    });
+
+    it("undoes a whole drag in one step", () => {
+      const ana = open();
+      ana.do(create("n1"));
+      for (const x of [120, 140, 160]) {
+        ana.do({ type: "note.move", id: "n1", x, y: 100 }, "drag-1");
+      }
+      ana.do({ type: "note.move", id: "n1", x: 500, y: 100 }, "drag-2");
+
+      ana.undo();
+      expect(ana.state.board.notes.get("n1")?.x).toBe(160);
+      ana.undo();
+      expect(ana.state.board.notes.get("n1")?.x).toBe(100);
+    });
+
+    it("skips a change someone made after me, and says who (AC2)", () => {
+      const ana = open("ana");
+      const ben = open("ben");
+      ana.do(create("n1"));
+      server.process();
+      ana.do({ type: "note.edit", id: "n1", text: "Ana's" });
+      server.process();
+      ben.do({ type: "note.edit", id: "n1", text: "Ben's" });
+      server.process();
+
+      ana.undo();
+      server.process();
+
+      expect(server.state.board.notes.get("n1")?.text).toBe("Ben's");
+      expect(ana.state.notices.at(-1)).toMatchObject({
+        type: "skipped",
+        action: "undo",
+        blocked: { reason: "changed", by: { id: "ben" } },
+      });
+    });
+
+    it("brings a deleted note back for everyone, votes included (AC3)", () => {
+      const ana = open("ana");
+      const ben = open("ben");
+      ana.do(create("n1", "Keep"));
+      server.process();
+      ben.do({ type: "vote.add", id: "n1" });
+      server.process();
+      ana.do({ type: "note.delete", id: "n1" });
+      server.process();
+
+      ana.undo();
+      server.process();
+
+      expect(ben.state.board.notes.get("n1")).toMatchObject({ text: "Keep", votes: ["ben"] });
+    });
+
+    it("forgets what I undid once I make a new change", () => {
+      const ana = open();
+      ana.do(create("n1"));
+      ana.undo();
+
+      ana.do(create("n2"));
+
+      expect(ana.state.canRedo).toBe(false);
+    });
+
+    it("keeps the step when the board is locked", () => {
+      const ana = open();
+      ana.do(create("n1"));
+      server.last.deliver({ type: "locked", locked: true });
+
+      expect(ana.undo()).toBe("locked");
+      expect(ana.state.board.notes.has("n1")).toBe(true);
+      expect(ana.state.canUndo).toBe(true);
+    });
+  });
+  describe("a locked board (US-11)", () => {
+    it("follows the lock and refuses changes here while it lasts", () => {
+      const ana = open();
+
+      server.last.deliver({ type: "locked", locked: true });
+      expect(ana.state.locked).toBe(true);
+      expect(ana.do(create("n1"))).toBe("locked");
+
+      server.last.deliver({ type: "locked", locked: false });
+      expect(ana.do(create("n1"))).toBeNull();
+    });
+
+    it("tells once that the changes waiting when the lock landed were refused", () => {
+      const ana = open();
+      ana.do(create("n1"));
+      ana.do(create("n2"));
+      server.locked = true;
+
+      server.process();
+
+      expect(ana.state.board.notes.size).toBe(0);
+      expect(ana.state.notices).toEqual([
+        expect.objectContaining({ type: "rejected", code: "locked" }),
+      ]);
+    });
+
+    it("stops for good when the board is deleted", () => {
+      const ana = open();
+
+      server.last.fail("deleted");
+      vi.advanceTimersByTime(MAX_BACKOFF_MS);
+
+      expect(ana.state).toMatchObject({ status: "failed", error: "deleted" });
+      expect(server.connections).toHaveLength(1);
+    });
   });
 });
