@@ -1,7 +1,8 @@
 /**
  * Several people, each in their own browser context, on one board served by the real server
  * and PostgreSQL (CLAUDE.md §4). Connections are cut and answers dropped on purpose with
- * `routeWebSocket`, so US-06 is tested the way it happens: on the wire.
+ * `routeWebSocket`, so US-06 is tested the way it happens: on the wire. The server runs as
+ * two instances behind a balancer (US-12), so people on one board are often on different ones.
  */
 import { readFile } from "node:fs/promises";
 import {
@@ -12,6 +13,7 @@ import {
   expect,
   test,
 } from "@playwright/test";
+import { INSTANCE_PORTS, crash } from "./instances.ts";
 
 interface Links {
   readonly edit: string;
@@ -427,8 +429,10 @@ test("undo and redo my own changes, but never someone else's (US-09)", async ({ 
 
   // AC1: a drag undoes in one step, and redoes.
   await drag(noteWith(ana, "Mine"), { x: 240, y: 80 });
-  await expect.poll(() => positionOf(onBen)).not.toBe(start);
-  const moved = await positionOf(onBen);
+  // Ben may see the drag's steps one by one; wait for where Ana let go.
+  const moved = await positionOf(noteWith(ana, "Mine"));
+  expect(moved).not.toBe(start);
+  await expect.poll(() => positionOf(onBen)).toBe(moved);
   await ana.keyboard.press("Control+z");
   await expect.poll(() => positionOf(onBen)).toBe(start);
   await ana.keyboard.press("Control+Shift+z");
@@ -507,4 +511,32 @@ test("the facilitator locks, unlocks and deletes the board for everyone (US-11)"
   await expect(ana.getByRole("heading", { name: "This board was deleted" })).toBeVisible();
   await ben.reload();
   await expect(ben.getByRole("heading", { name: "Board not found" })).toBeVisible();
+});
+
+test("an instance that crashes loses and doubles nothing; everyone carries on (US-12 AC2)", async ({
+  browser,
+}) => {
+  const ana = await person(browser);
+  const ben = await person(browser);
+  const links = await createAndJoin(ana, "Failover", "Ana");
+  await join(ben, links.edit, "Ben");
+  await addNote(ana, "Before");
+  await expect(noteWith(ben, "Before")).toBeVisible();
+
+  // Each instance crashes in turn while both people keep adding notes, so whichever
+  // instance each of them was on, they are moved at least once.
+  for (const [i, port] of INSTANCE_PORTS.entries()) {
+    const crashed = crash(port);
+    await addNote(ana, `Ana ${String(i)}`, { x: 200 + 250 * i, y: 320 });
+    await addNote(ben, `Ben ${String(i)}`, { x: 200 + 250 * i, y: 460 });
+    await crashed;
+  }
+
+  for (const page of [ana, ben]) {
+    await expect(page.getByRole("status")).toHaveText("Live");
+    await expect(page.getByRole("article")).toHaveCount(5);
+    for (const text of ["Before", "Ana 0", "Ben 0", "Ana 1", "Ben 1"]) {
+      await expect(noteWith(page, text)).toHaveCount(1);
+    }
+  }
 });
