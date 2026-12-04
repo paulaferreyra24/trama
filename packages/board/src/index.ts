@@ -43,6 +43,7 @@ export {
   type Sequenced,
   type Sequencer,
   type Submission,
+  absorb,
   catchUp,
   createSequencer,
   restoreSequencer,

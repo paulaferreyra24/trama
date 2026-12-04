@@ -150,6 +150,43 @@ export function submit(
   };
 }
 
+/**
+ * Takes in what another server instance stored (ADR-0010): operations after this
+ * sequencer's position, in order, and fresh records of some clients. Entries it already has
+ * are skipped; a gap is a bug in the caller and throws.
+ */
+export function absorb(
+  sequencer: Sequencer,
+  entries: readonly Sequenced[],
+  records: ReadonlyMap<ClientId, ClientRecord> = new Map(),
+): Sequencer {
+  let { board, seq } = sequencer;
+  const log = [...sequencer.log];
+  const clients = new Map(sequencer.clients);
+  for (const entry of entries) {
+    if (entry.seq <= seq) {
+      continue;
+    }
+    if (entry.seq !== seq + 1) {
+      throw new Error(`cannot absorb ${String(entry.seq)} after ${String(seq)}`);
+    }
+    board = apply(board, entry.change);
+    seq = entry.seq;
+    log.push(entry);
+    const record = clients.get(entry.clientId) ?? NEW_CLIENT;
+    if (entry.clientSeq > record.last) {
+      clients.set(entry.clientId, { ...record, last: entry.clientSeq });
+    }
+  }
+  for (const [clientId, record] of records) {
+    clients.set(clientId, record);
+  }
+  if (seq === sequencer.seq && records.size === 0) {
+    return sequencer;
+  }
+  return { ...sequencer, board, seq, log: log.slice(-sequencer.retain), clients };
+}
+
 /** What a client that confirmed up to `since` needs to be current. */
 export type CatchUp =
   | { readonly kind: "entries"; readonly entries: readonly Sequenced[] }

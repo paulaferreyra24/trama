@@ -5,6 +5,7 @@ import { emptyBoard } from "./model.ts";
 import {
   type Sequencer,
   type Submission,
+  absorb,
   catchUp,
   createSequencer,
   restoreSequencer,
@@ -188,5 +189,39 @@ describe("restoreSequencer", () => {
         clients: new Map(),
       }),
     ).toThrow("jumps from 3 to 5");
+  });
+});
+
+describe("absorb (ADR-0010)", () => {
+  // Two instances start from the same board; one of them takes operations from two clients.
+  const shared = run(fresh(), sent(1, create("n1")));
+  const elsewhere = run(
+    shared,
+    sent(2, create("n2")),
+    sent(3, { type: "note.delete", id: "nope" }),
+    sent(1, create("n3"), "tab-b"),
+  );
+
+  it("ends where the instance that stored the operations is", () => {
+    const here = absorb(shared, elsewhere.log, new Map(elsewhere.clients));
+
+    expect(here).toEqual(elsewhere);
+  });
+
+  it("recognises a resend of an operation stored elsewhere", () => {
+    const here = absorb(shared, elsewhere.log);
+
+    expect(submit(here, sent(1, create("n3"), "tab-b"), BRUNO, 1).outcome).toEqual({
+      kind: "duplicate",
+      clientSeq: 1,
+      rejected: null,
+    });
+  });
+
+  it("skips what it already has and refuses a gap", () => {
+    expect(absorb(elsewhere, elsewhere.log)).toBe(elsewhere);
+    // The refused delete stored no operation, so the log is n1, n2, n3.
+    const third = elsewhere.log.filter((entry) => entry.seq === 3);
+    expect(() => absorb(shared, third)).toThrow("cannot absorb 3 after 1");
   });
 });
