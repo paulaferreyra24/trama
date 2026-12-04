@@ -23,6 +23,7 @@ import {
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CreateBoard, OpenBoard } from "../application/boards.ts";
+import { Facilitate } from "../application/facilitate.ts";
 import { RETAIN, Rooms } from "../application/rooms.ts";
 import {
   PostgresBoards,
@@ -50,18 +51,27 @@ async function until(ready: () => boolean, what: string, timeout = 15_000): Prom
   }
 }
 
-/** A raw protocol client on a real WebSocket. */
+type PresenceFrame = Extract<ServerFrame, { type: "presence" | "left" }>;
+
+/** A raw protocol client on a real WebSocket. Presence is read apart from everything else. */
 class Socket {
   readonly frames: ServerFrame[] = [];
+  readonly presence: PresenceFrame[] = [];
   closeCode: number | null = null;
   readonly #socket: WebSocket;
   #read = 0;
+  #readPresence = 0;
 
   constructor(url: string) {
     this.#socket = new WebSocket(url);
     this.#socket.addEventListener("message", (event) => {
       const frame = decodeServerFrame(String(event.data));
-      if (frame !== null) {
+      if (frame === null) {
+        return;
+      }
+      if (frame.type === "presence" || frame.type === "left") {
+        this.presence.push(frame);
+      } else {
         this.frames.push(frame);
       }
     });
@@ -84,6 +94,11 @@ class Socket {
     return this.frames[this.#read++];
   }
 
+  async presenceFrame(timeout?: number): Promise<PresenceFrame | undefined> {
+    await until(() => this.presence.length > this.#readPresence, "a presence frame", timeout);
+    return this.presence[this.#readPresence++];
+  }
+
   close(): void {
     this.#socket.close();
   }
@@ -95,6 +110,7 @@ class Person {
   readonly #url: string;
   readonly #board: Created;
   #socket: WebSocket | null = null;
+  #keepalive: ReturnType<typeof setInterval> | null = null;
   errors: string[] = [];
 
   constructor(url: string, board: Created, name: string) {
@@ -119,6 +135,10 @@ class Person {
           since: joined.since,
         }),
       );
+      // A silent connection is closed after a few seconds (ADR-0007).
+      this.#keepalive = setInterval(() => {
+        socket.send(encodeClientFrame({ type: "presence", cursor: null, editing: null }));
+      }, 1_500);
     });
     socket.addEventListener("message", (event) => {
       if (this.#socket !== socket) {
@@ -127,6 +147,9 @@ class Person {
       const frame = decodeServerFrame(String(event.data));
       if (frame === null || frame.type === "error") {
         this.errors.push(frame === null ? "undecodable" : frame.code);
+        return;
+      }
+      if (frame.type === "presence" || frame.type === "left" || frame.type === "locked") {
         return;
       }
       const result = receive(this.replica, frame);
@@ -139,6 +162,7 @@ class Person {
 
   /** The connection drops: whatever was in flight is lost. */
   drop(): void {
+    this.#stopKeepalive();
     this.#socket?.close();
     this.#socket = null;
     this.replica = disconnect(this.replica);
@@ -157,7 +181,15 @@ class Person {
   }
 
   close(): void {
+    this.#stopKeepalive();
     this.#socket?.close();
+  }
+
+  #stopKeepalive(): void {
+    if (this.#keepalive !== null) {
+      clearInterval(this.#keepalive);
+      this.#keepalive = null;
+    }
   }
 
   #send(submission: { clientSeq: number; base: number; op: Operation }): void {
@@ -181,6 +213,7 @@ describe("server over a real network", () => {
     const boards = new PostgresBoards(db.pool);
     const secrets = new NodeSecrets();
     const clock = new SystemClock();
+    const rooms = new Rooms({ boards, log: new PostgresOperationLog(db.pool), secrets, clock });
     app = buildApp({
       logger: false,
       deps: {
@@ -191,7 +224,8 @@ describe("server over a real network", () => {
           clock,
         }),
         openBoard: new OpenBoard({ boards, secrets }),
-        rooms: new Rooms({ boards, log: new PostgresOperationLog(db.pool), secrets, clock }),
+        facilitate: new Facilitate({ boards, secrets, rooms }),
+        rooms,
         clock,
       },
     });
@@ -310,6 +344,48 @@ describe("server over a real network", () => {
     expect(await back.frame()).toEqual({ type: "ack", clientSeq: 3 });
     back.close();
     fresh.close();
+  });
+
+  it("shows who is here and where they point, and drops the silent within 5 s (US-07)", async () => {
+    const board = await createBoard();
+    const ana = await new Socket(ws()).open();
+    ana.send(joinFrame(board, board.editSecret, "ana"));
+    await ana.frame();
+    const ben = await new Socket(ws()).open();
+    ben.send(joinFrame(board, board.viewSecret, "ben"));
+
+    expect(await ben.frame()).toMatchObject({
+      type: "welcome",
+      people: [{ clientId: "ana-tab", person: { id: "ana", name: "ana" }, cursor: null }],
+    });
+    expect(await ana.presenceFrame()).toEqual({
+      type: "presence",
+      clientId: "ben-tab",
+      person: { id: "ben", name: "ben" },
+      cursor: null,
+      editing: null,
+    });
+
+    // A view link may point, but never type (ADR-0007).
+    ben.send({ type: "presence", cursor: { x: 10, y: 20 }, editing: "n1" });
+    expect(await ana.presenceFrame()).toMatchObject({ cursor: { x: 10, y: 20 }, editing: null });
+    // A cursor off the surface is no cursor.
+    ana.send({ type: "presence", cursor: { x: 9_000, y: 5 }, editing: "n1" });
+    expect(await ben.presenceFrame()).toMatchObject({ cursor: null, editing: "n1" });
+
+    // Ben's Wi-Fi dies: no close frame, just silence. Ana keeps talking.
+    const silentFrom = Date.now();
+    const keepalive = setInterval(() => {
+      ana.send({ type: "presence", cursor: null, editing: "n1" });
+    }, 1_000);
+    try {
+      expect(await ana.presenceFrame(8_000)).toEqual({ type: "left", clientId: "ben-tab" });
+    } finally {
+      clearInterval(keepalive);
+    }
+    expect(Date.now() - silentFrom).toBeLessThan(5_000);
+    expect(ana.closeCode).toBeNull();
+    ana.close();
   });
 
   it("brings everyone to the same board while connections drop (US-06)", async () => {

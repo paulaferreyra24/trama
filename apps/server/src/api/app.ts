@@ -1,6 +1,7 @@
 import websocket from "@fastify/websocket";
 import Fastify, { type FastifyInstance } from "fastify";
 import type { CreateBoard, OpenBoard } from "../application/boards.ts";
+import type { Facilitate } from "../application/facilitate.ts";
 import type { Clock } from "../application/ports.ts";
 import type { Rooms } from "../application/rooms.ts";
 import { MAX_FRAME_BYTES, serveConnection } from "./socket.ts";
@@ -8,6 +9,7 @@ import { MAX_FRAME_BYTES, serveConnection } from "./socket.ts";
 export interface AppDeps {
   readonly createBoard: CreateBoard;
   readonly openBoard: OpenBoard;
+  readonly facilitate: Facilitate;
   readonly rooms: Rooms;
   readonly clock: Clock;
 }
@@ -16,15 +18,21 @@ export interface AppOptions {
   readonly logger: boolean;
   /** Behind a reverse proxy, the client address comes from X-Forwarded-For. */
   readonly trustProxy?: boolean;
+  /** How long a connection may stay silent; tests shorten it (ADR-0007). */
+  readonly silenceMs?: number;
   readonly deps: AppDeps;
+}
+
+/** A field of a JSON body, whatever it holds. */
+function valueOf(body: unknown, name: string): unknown {
+  return typeof body === "object" && body !== null
+    ? (body as Record<string, unknown>)[name]
+    : undefined;
 }
 
 /** A string field of a JSON body, or null. */
 function field(body: unknown, name: string): string | null {
-  if (typeof body !== "object" || body === null) {
-    return null;
-  }
-  const value: unknown = (body as Record<string, unknown>)[name];
+  const value = valueOf(body, name);
   return typeof value === "string" ? value : null;
 }
 
@@ -62,10 +70,37 @@ export function buildApp(options: AppOptions): FastifyInstance {
     return opened;
   });
 
+  // US-11: the facilitator key travels in the body, never the URL. A wrong key gets the
+  // same 404 as a missing board (ADR-0009).
+  app.post<{ Params: { id: string } }>("/api/boards/:id/lock", async (request, reply) => {
+    const key = field(request.body, "key");
+    const locked = valueOf(request.body, "locked");
+    if (typeof locked !== "boolean") {
+      return reply.code(400).send({ error: "invalid-request" });
+    }
+    if (key === null || !(await deps.facilitate.lock(request.params.id, key, locked))) {
+      return reply.code(404).send({ error: "not-found" });
+    }
+    return { locked };
+  });
+
+  app.post<{ Params: { id: string } }>("/api/boards/:id/delete", async (request, reply) => {
+    const key = field(request.body, "key");
+    if (key === null || !(await deps.facilitate.delete(request.params.id, key))) {
+      return reply.code(404).send({ error: "not-found" });
+    }
+    return reply.code(204).send();
+  });
+
   void app.register(websocket, { options: { maxPayload: MAX_FRAME_BYTES } });
   void app.register((scoped, _options, done) => {
     scoped.get("/ws", { websocket: true }, (socket) => {
-      serveConnection(socket, { rooms: deps.rooms, clock: deps.clock, log: scoped.log });
+      serveConnection(socket, {
+        rooms: deps.rooms,
+        clock: deps.clock,
+        log: scoped.log,
+        ...(options.silenceMs === undefined ? {} : { silenceMs: options.silenceMs }),
+      });
     });
     done();
   });

@@ -73,7 +73,14 @@ describe("joining (US-02)", () => {
     const { peer } = await seat(ANA);
 
     expect(peer.frames).toEqual([
-      { type: "welcome", role: "edit", title: "Retro", catchUp: { kind: "entries", entries: [] } },
+      {
+        type: "welcome",
+        role: "edit",
+        title: "Retro",
+        locked: false,
+        people: [],
+        catchUp: { kind: "entries", entries: [] },
+      },
     ]);
   });
 
@@ -203,6 +210,140 @@ describe("changes", () => {
     await rooms.submit(again.seat, { clientSeq: 1, base: 0, op: create("n1") });
     expect(again.peer.last()).toMatchObject({ type: "applied", entry: { seq: 1 } });
     expect(log.loads).toBe(2);
+  });
+});
+
+describe("presence (US-07)", () => {
+  it("lists who is already here and tells them about the newcomer", async () => {
+    const ana = await seat(ANA);
+    rooms.presence(ana.seat, { cursor: { x: 5, y: 6 }, editing: null });
+    const bruno = await seat(BRUNO);
+
+    expect(bruno.peer.of("welcome")[0]?.people).toEqual([
+      { clientId: "tab-p-ana", person: ANA, cursor: { x: 5, y: 6 }, editing: null },
+    ]);
+    expect(ana.peer.of("presence")).toEqual([
+      { type: "presence", clientId: "tab-p-bruno", person: BRUNO, cursor: null, editing: null },
+    ]);
+  });
+
+  it("forwards changes to everyone else, and not a keepalive that repeats the last one", async () => {
+    const ana = await seat(ANA);
+    const bruno = await seat(BRUNO);
+
+    rooms.presence(ana.seat, { cursor: null, editing: null });
+    rooms.presence(ana.seat, { cursor: { x: 1, y: 2 }, editing: "n1" });
+    rooms.presence(ana.seat, { cursor: { x: 1, y: 2 }, editing: "n1" });
+
+    expect(bruno.peer.of("presence")).toEqual([
+      {
+        type: "presence",
+        clientId: "tab-p-ana",
+        person: ANA,
+        cursor: { x: 1, y: 2 },
+        editing: "n1",
+      },
+    ]);
+    expect(ana.peer.of("presence").map((p) => p.clientId)).toEqual(["tab-p-bruno"]);
+  });
+
+  it("never shows a view link typing, nor a cursor off the surface", async () => {
+    const ana = await seat(ANA);
+    const viewer = await seat(BRUNO, { secret: board.viewSecret });
+
+    rooms.presence(viewer.seat, { cursor: { x: LIMITS.canvas.width + 1, y: 0 }, editing: "n1" });
+    rooms.presence(viewer.seat, { cursor: { x: 3, y: 4 }, editing: "n1" });
+
+    // Joining, then the cursor; the first message changed nothing anyone could see.
+    expect(ana.peer.of("presence").map(({ cursor, editing }) => ({ cursor, editing }))).toEqual([
+      { cursor: null, editing: null },
+      { cursor: { x: 3, y: 4 }, editing: null },
+    ]);
+  });
+
+  it("says who left, unless the same tab is still connected", async () => {
+    const ana = await seat(ANA);
+    const bruno = await seat(BRUNO);
+    const reconnected = await seat(BRUNO);
+
+    await rooms.leave(bruno.seat);
+    expect(ana.peer.of("left")).toEqual([]);
+    await rooms.leave(reconnected.seat);
+    expect(ana.peer.of("left")).toEqual([{ type: "left", clientId: "tab-p-bruno" }]);
+  });
+
+  it("lists a tab once while its old connection is still open", async () => {
+    await seat(BRUNO);
+    await seat(BRUNO);
+    const ana = await seat(ANA);
+
+    expect(ana.peer.of("welcome")[0]?.people.map((p) => p.clientId)).toEqual(["tab-p-bruno"]);
+  });
+});
+
+describe("locking (US-11 AC1, ADR-0009)", () => {
+  it("refuses what comes after the lock, records it, and tells everyone at once", async () => {
+    const ana = await seat(ANA);
+    const bruno = await seat(BRUNO);
+    await rooms.submit(ana.seat, { clientSeq: 1, base: 0, op: create("n1") });
+
+    await rooms.lock(board.id, "Retro", true);
+    await rooms.submit(ana.seat, { clientSeq: 2, base: 1, op: create("n2") });
+
+    expect(ana.peer.of("locked")).toEqual([{ type: "locked", locked: true }]);
+    expect(bruno.peer.of("locked")).toEqual([{ type: "locked", locked: true }]);
+    expect(ana.peer.last()).toEqual({ type: "rejected", clientSeq: 2, code: "locked" });
+    expect(log.clients.get("tab-p-ana")?.rejected.get(2)).toBe("locked");
+    expect((await boards.find(board.id))?.locked).toBe(true);
+
+    // Unlocked, the next number follows on (ADR-0004).
+    await rooms.lock(board.id, "Retro", false);
+    await rooms.submit(ana.seat, { clientSeq: 3, base: 1, op: create("n3") });
+    expect(ana.peer.last()).toMatchObject({ type: "applied", entry: { seq: 2, clientSeq: 3 } });
+  });
+
+  it("keeps the lock when nobody is on the board, and welcomes with it", async () => {
+    await rooms.lock(board.id, "Retro", true);
+    expect(rooms.live).toBe(0);
+
+    const { peer } = await seat(ANA);
+
+    expect(peer.of("welcome")[0]?.locked).toBe(true);
+  });
+
+  it("orders a lock with a join at the same moment", async () => {
+    const peer = new RecordingPeer();
+
+    await Promise.all([rooms.lock(board.id, "Retro", true), rooms.join(request(ANA), peer)]);
+
+    const told = peer.of("locked").at(-1)?.locked ?? peer.of("welcome")[0]?.locked;
+    expect(told).toBe(true);
+  });
+});
+
+describe("deleting (US-11 AC2, ADR-0009)", () => {
+  it("disconnects everyone with deleted, and the board is gone", async () => {
+    const ana = await seat(ANA);
+    const bruno = await seat(BRUNO);
+
+    await rooms.delete(board.id, "Retro");
+
+    expect(ana.peer.closedWith).toBe("deleted");
+    expect(bruno.peer.closedWith).toBe("deleted");
+    expect(rooms.live).toBe(0);
+    expect(await rooms.join(request(ANA), new RecordingPeer())).toBe("not-found");
+  });
+
+  it("does not let a join racing the delete onto the board", async () => {
+    const peer = new RecordingPeer();
+
+    const [joined] = await Promise.all([
+      rooms.join(request(ANA), peer),
+      rooms.delete(board.id, "Retro"),
+    ]);
+
+    expect(joined === "not-found" || peer.closedWith === "deleted").toBe(true);
+    expect(rooms.live).toBe(0);
   });
 });
 

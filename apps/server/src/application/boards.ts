@@ -65,6 +65,7 @@ export class CreateBoard {
       viewHash: this.#secrets.hash(board.viewSecret),
       facilitatorHash: this.#secrets.hash(board.facilitatorKey),
       createdAt: now,
+      locked: false,
     });
     return { ok: true, board };
   }

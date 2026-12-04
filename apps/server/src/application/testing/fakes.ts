@@ -60,6 +60,19 @@ export class MemoryBoards implements Boards {
   find(id: string): Promise<StoredBoard | null> {
     return Promise.resolve(this.stored.get(id) ?? null);
   }
+
+  setLocked(id: string, locked: boolean): Promise<void> {
+    const board = this.stored.get(id);
+    if (board !== undefined) {
+      this.stored.set(id, { ...board, locked });
+    }
+    return Promise.resolve();
+  }
+
+  delete(id: string): Promise<void> {
+    this.stored.delete(id);
+    return Promise.resolve();
+  }
 }
 
 export class MemoryCreations implements Creations {

@@ -48,6 +48,7 @@ describe("PostgreSQL storage", () => {
       viewHash: Uint8Array.of(4, 5, 6),
       facilitatorHash: Uint8Array.of(7, 8, 9),
       createdAt: 1_800_000_000_000,
+      locked: false,
     });
     return id;
   }
@@ -94,7 +95,7 @@ describe("PostgreSQL storage", () => {
 
   describe("migrations", () => {
     it("apply once", async () => {
-      expect(db.migrated).toEqual(["0001-boards-and-log.sql"]);
+      expect(db.migrated).toEqual(["0001-boards-and-log.sql", "0002-board-lock.sql"]);
       expect(await migrate(db.pool)).toEqual([]);
     });
   });
@@ -111,6 +112,35 @@ describe("PostgreSQL storage", () => {
       expect(Array.from(found?.viewHash ?? [])).toEqual([4, 5, 6]);
       expect(Array.from(found?.facilitatorHash ?? [])).toEqual([7, 8, 9]);
       expect(await boards.find("missing")).toBeNull();
+    });
+
+    it("are locked and unlocked (US-11 AC1)", async () => {
+      const id = await newBoard();
+
+      await boards.setLocked(id, true);
+      expect((await boards.find(id))?.locked).toBe(true);
+      await boards.setLocked(id, false);
+      expect((await boards.find(id))?.locked).toBe(false);
+    });
+
+    it("are deleted with their whole log, the one delete the log allows (US-11 AC2)", async () => {
+      const id = await newBoard();
+      const state = await play(id, [
+        {
+          clientId: "c1",
+          op: { type: "note.create", id: "n1", x: 0, y: 0, text: "", color: "blue" },
+        },
+        { clientId: "c1", op: { type: "note.edit", id: "missing", text: "x" } },
+      ]);
+      expect(state.seq).toBe(1);
+
+      await boards.delete(id);
+
+      expect(await boards.find(id)).toBeNull();
+      for (const table of ["operations", "board_clients", "rejections", "snapshots"]) {
+        const left = await db.pool.query(`select 1 from ${table} where board_id = $1`, [id]);
+        expect(left.rowCount, table).toBe(0);
+      }
     });
   });
 
