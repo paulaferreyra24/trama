@@ -66,23 +66,27 @@ over immutable values:
 | `operations`              | `check` (is this change allowed on this board?) and `apply` (the board after it) |
 | `sequencer`               | The server's side: order, repeats, refusals, catch-up or snapshot (ADR-0004)     |
 | `replica`                 | A client's side: confirmed board, waiting operations, rebase, events for the UI  |
+| `undo`                    | Undo steps for my own changes, and the guards that skip them (ADR-0008)          |
+| `export`                  | The board as Markdown, with every note's text escaped (US-10)                    |
 | `model`, `text`, `limits` | Notes, canonical snapshots, text rules and every limit                           |
 
 `apply` is total: a change `check` refuses leaves the board unchanged. That is what lets a
 client re-apply its waiting operations on top of whatever the server confirmed — a waiting
-edit to a note someone just deleted simply does nothing. Deleted ids are kept, so no late
-operation can bring a note back.
+edit to a note someone just deleted simply does nothing. Deleted notes are kept whole, so no
+late operation can bring a note back, and only `note.restore` (undo, ADR-0008) does.
 
 `convergence.test.ts` runs the sequencer and a dozen replicas over a simulated network and
 checks that they agree at the end; see US-05 AC3 for what it covers.
 
 ## HTTP API
 
-| Route                       | Body         | Answers                                                                               |
-| --------------------------- | ------------ | ------------------------------------------------------------------------------------- |
-| `POST /api/boards`          | `{ title }`  | `201 { id, title, editSecret, viewSecret, facilitatorKey }`, `400`, `429` (US-01 AC4) |
-| `POST /api/boards/:id/open` | `{ secret }` | `200 { title, role }`, or `404` for a missing board and a wrong secret alike          |
-| `GET /api/health`           | —            | `200 { status: "ok" }`                                                                |
+| Route                         | Body              | Answers                                                                                      |
+| ----------------------------- | ----------------- | -------------------------------------------------------------------------------------------- |
+| `POST /api/boards`            | `{ title }`       | `201 { id, title, editSecret, viewSecret, facilitatorKey }`, `400`, `429` (US-01 AC4)        |
+| `POST /api/boards/:id/open`   | `{ secret }`      | `200 { title, role }`, or `404` for a missing board and a wrong secret alike                 |
+| `POST /api/boards/:id/lock`   | `{ key, locked }` | `200 { locked }`, `400` without `locked`, or `404` for a missing board and a wrong key alike |
+| `POST /api/boards/:id/delete` | `{ key }`         | `204`, or `404` for a missing board and a wrong key alike (ADR-0009)                         |
+| `GET /api/health`             | —                 | `200 { status: "ok" }`                                                                       |
 
 Secrets are shown once and stored only as SHA-256 hashes, compared in constant time; a
 link carries its secret in the URL fragment, which browsers never send (ADR-0003). The
@@ -96,13 +100,17 @@ that bound every size.
 
 ```
 client → server   join     { board, secret, participant, clientId, since }
-server → client   welcome  { role, title, catchUp }       catchUp: operations after `since`, or a snapshot
+server → client   welcome  { role, title, locked, people, catchUp }
+                                                          catchUp: operations after `since`, or a snapshot
 client → server   op       { clientSeq, base, op }
 server → all      applied  { entry: { seq, clientId, clientSeq, base, change } }
 server → client   ack      { clientSeq }                  a repeat of an applied operation
 server → client   rejected { clientSeq, code }            refused, or a repeat of a refused one
 server → client   error    { code }                       then the socket closes with 4000 + index
-both              presence { cursor, editing }            not stored, not sequenced (M4)
+client → server   presence { cursor, editing }            at least every 1.5 s; never stored or sequenced
+server → others   presence { clientId, person, cursor, editing }   when it changes, or someone joins
+server → others   left     { clientId }                   a connection ended (ADR-0007)
+server → all      locked   { locked }                     the facilitator locked or unlocked (ADR-0009)
 ```
 
 An `applied` message is also the acknowledgement for its author: a client recognises its
@@ -122,20 +130,26 @@ reconnect; the others are not:
 | `room-full`       | 4005  | 50 people already on the board (US-02 AC4)                           |
 | `too-fast`        | 4006  | More than 30 frames per second on average (bursts of 60 are fine)    |
 | `unavailable`     | 4007  | An outcome could not be stored; every connection on the board closes |
+| `deleted`         | 4008  | The facilitator deleted the board (US-11 AC2)                        |
 
-A connection that misses a ping for 30 seconds is closed. Frames from one connection are
-handled one at a time, so an operation never overtakes the `join` before it.
+A connection the server has not heard from for 4 seconds is closed and the others get
+`left` (ADR-0007); clients send presence often enough that only a dead one goes quiet.
+Frames from one connection are handled one at a time, so an operation never overtakes the
+`join` before it. While a board is locked, every operation is refused with `locked` and the
+refusal is recorded like any other, so a client's numbers stay contiguous (ADR-0009).
 
 ## Live rooms and storage
 
-`application/rooms.ts` keeps one room per live board (ADR-0005): its sequencer and the
-people on it. Joins, operations and leaves on a room run one at a time. For every operation
+`application/rooms.ts` keeps one room per live board (ADR-0005): its sequencer, whether it
+is locked, the people on it and where each one points. Joins, operations, leaves, locking
+and deleting on a room run one at a time; a board loaded into a room is read again inside
+it, so a join racing a delete finds it gone. Presence skips the queue: it is only memory. For every operation
 the room asks the pure sequencer for the outcome, writes it to PostgreSQL, and only after the
 commit updates memory and broadcasts. If a write fails, everyone on the board is closed with
 `unavailable` and the room is dropped; the next join reloads it from the database.
 
 ```
-boards          id, title, edit/view/facilitator hashes, created_at
+boards          id, title, edit/view/facilitator hashes, created_at, locked
 operations      (board_id, seq) primary key, client_id, client_seq, base, author, at, op (jsonb)
 board_clients   last client_seq per client — every lower one was processed
 rejections      refused client_seq and code, within the last 1000 per client
@@ -161,20 +175,27 @@ the adapters and the whole server over real sockets against PostgreSQL in Docker
 
 The browser side follows ADR-0006. `web/src/sync` is plain TypeScript; `web/src/ui` is React.
 
-| File               | Holds                                                                                      |
-| ------------------ | ------------------------------------------------------------------------------------------ |
-| `sync/session.ts`  | `BoardSession`: the socket, the replica, reconnecting with backoff, and an immutable state |
-| `sync/drag.ts`     | Sends a drag at most every 50 ms, and always its final position                            |
-| `sync/links.ts`    | `/b/<id>#<secret>` and the WebSocket address                                               |
-| `sync/identity.ts` | Name, participant id and facilitator keys in `localStorage`                                |
-| `sync/api.ts`      | `POST /api/boards` and `/api/boards/:id/open`                                              |
-| `ui/*`             | Pages and components; they read `session.state` with `useSyncExternalStore`                |
+| File               | Holds                                                                                                               |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------- |
+| `sync/session.ts`  | `BoardSession`: the socket, the replica, reconnecting with backoff, presence, undo and redo, and an immutable state |
+| `sync/drag.ts`     | Sends a drag at most every 50 ms, and always its final position                                                     |
+| `sync/links.ts`    | `/b/<id>#<secret>` and the WebSocket address                                                                        |
+| `sync/identity.ts` | Name, participant id and facilitator keys in `localStorage`                                                         |
+| `sync/api.ts`      | `POST /api/boards`, `/open`, `/lock` and `/delete`                                                                  |
+| `ui/*`             | Pages and components; they read `session.state` with `useSyncExternalStore`                                         |
 
 Components never change notes: they call `session.do(op)` and render `state.board`, which
 is always `view(replica)`. The only state they keep is a gesture in progress — the position
 of a note being dragged, the text being typed. A connection that closes, or leaves changes
 unanswered for 5 seconds, is replaced after 0.5 s doubling to 10 s; fatal errors
-(`not-found`, `room-full`) end the session with a message instead.
+(`not-found`, `room-full`, `deleted`) end the session with a message instead.
+
+Presence (ADR-0007): the session sends my cursor at most every 100 ms, hides it while I drag
+a note, says which note I am typing in, and repeats itself every 1.5 s so the server knows I
+am still here. Each person's color is a hash of their id, the same in every browser. Undo
+(ADR-0008): every change I make records a step from `packages/board/src/undo.ts`; the moves
+of one drag share a gesture and merge into one step. Undo and redo send new operations, and
+skip — with a notice saying why — any step whose note someone changed since.
 
 Tests at three levels: `session.test.ts` drives sessions against an in-memory server built
 on the real sequencer; component tests render the pages with that server; and the
