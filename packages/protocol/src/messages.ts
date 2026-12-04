@@ -3,6 +3,7 @@ import {
   type CatchUp,
   type ClientId,
   NOTE_COLORS,
+  type NoteId,
   type Operation,
   REJECTION_CODES,
   type RejectionCode,
@@ -31,12 +32,28 @@ export const ERROR_CODES = [
   "too-fast",
   /** The server could not store a change; reconnect and resend (ADR-0005). */
   "unavailable",
+  /** The facilitator deleted the board (US-11 AC2). */
+  "deleted",
 ] as const;
 
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
 /** Errors after which reconnecting can help. */
 export const RETRYABLE: ReadonlySet<ErrorCode> = new Set(["unavailable", "too-fast"]);
+
+/** A point on the board's surface, in the same pixels as note positions. */
+export interface Point {
+  readonly x: number;
+  readonly y: number;
+}
+
+/** Where one connection is pointing and which note it is typing in (ADR-0007). */
+export interface Presence {
+  readonly clientId: ClientId;
+  readonly person: Author;
+  readonly cursor: Point | null;
+  readonly editing: NoteId | null;
+}
 
 export type ClientFrame =
   | {
@@ -53,6 +70,11 @@ export type ClientFrame =
       readonly clientSeq: number;
       readonly base: number;
       readonly op: Operation;
+    }
+  | {
+      readonly type: "presence";
+      readonly cursor: Point | null;
+      readonly editing: NoteId | null;
     };
 
 export type ServerFrame =
@@ -60,12 +82,18 @@ export type ServerFrame =
       readonly type: "welcome";
       readonly role: Role;
       readonly title: string;
+      readonly locked: boolean;
+      /** Everyone else on the board right now. */
+      readonly people: readonly Presence[];
       readonly catchUp: CatchUp;
     }
   | { readonly type: "applied"; readonly entry: Sequenced }
   | { readonly type: "ack"; readonly clientSeq: number }
   | { readonly type: "rejected"; readonly clientSeq: number; readonly code: RejectionCode }
-  | { readonly type: "error"; readonly code: ErrorCode };
+  | { readonly type: "error"; readonly code: ErrorCode }
+  | ({ readonly type: "presence" } & Presence)
+  | { readonly type: "left"; readonly clientId: ClientId }
+  | { readonly type: "locked"; readonly locked: boolean };
 
 // ---- Schemas. They bound sizes and shapes; the board's own rules (`check`) decide the rest.
 
@@ -90,6 +118,7 @@ const operation = z.discriminatedUnion("type", [
   z.object({ type: z.literal("note.edit"), id, text }),
   z.object({ type: z.literal("note.recolor"), id, color }),
   z.object({ type: z.literal("note.delete"), id }),
+  z.object({ type: z.literal("note.restore"), id }),
   z.object({ type: z.literal("vote.add"), id }),
   z.object({ type: z.literal("vote.remove"), id }),
 ]);
@@ -116,7 +145,16 @@ const note = z.object({
   votes: z.array(id),
 });
 
-const snapshot = z.object({ notes: z.array(note), deleted: z.array(id) });
+const point = z.object({ x: position, y: position });
+
+const presence = {
+  clientId: id,
+  person: author,
+  cursor: point.nullable(),
+  editing: id.nullable(),
+};
+
+const snapshot = z.object({ notes: z.array(note), deleted: z.array(note) });
 
 const clientFrame = z.discriminatedUnion("type", [
   z.object({
@@ -128,6 +166,7 @@ const clientFrame = z.discriminatedUnion("type", [
     since: count,
   }),
   z.object({ type: z.literal("op"), clientSeq: count, base: count, op: operation }),
+  z.object({ type: z.literal("presence"), cursor: point.nullable(), editing: id.nullable() }),
 ]);
 
 const serverFrame = z.discriminatedUnion("type", [
@@ -135,6 +174,8 @@ const serverFrame = z.discriminatedUnion("type", [
     type: z.literal("welcome"),
     role: z.enum(["edit", "view"]),
     title: name,
+    locked: z.boolean(),
+    people: z.array(z.object(presence)),
     catchUp: z.discriminatedUnion("kind", [
       z.object({ kind: z.literal("entries"), entries: z.array(entry) }),
       z.object({ kind: z.literal("snapshot"), board: snapshot, seq: count }),
@@ -144,6 +185,9 @@ const serverFrame = z.discriminatedUnion("type", [
   z.object({ type: z.literal("ack"), clientSeq: count }),
   z.object({ type: z.literal("rejected"), clientSeq: count, code: z.enum(REJECTION_CODES) }),
   z.object({ type: z.literal("error"), code: z.enum(ERROR_CODES) }),
+  z.object({ type: z.literal("presence"), ...presence }),
+  z.object({ type: z.literal("left"), clientId: id }),
+  z.object({ type: z.literal("locked"), locked: z.boolean() }),
 ]);
 
 function parse(raw: string): unknown {

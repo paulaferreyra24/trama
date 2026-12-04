@@ -39,6 +39,29 @@ export async function createBoard(title: string): Promise<CreateResult> {
   return { ok: false, reason: response?.status === 429 ? "too-many" : "network" };
 }
 
+/** What a facilitator request came to; a wrong key looks like a missing board (ADR-0009). */
+export type FacilitatorResult = "ok" | "not-found" | "network";
+
+function facilitatorResult(response: Response | null): FacilitatorResult {
+  return response?.ok === true ? "ok" : response?.status === 404 ? "not-found" : "network";
+}
+
+/** US-11 AC1: locks or unlocks a board with its facilitator key. */
+export async function lockBoard(
+  id: string,
+  key: string,
+  locked: boolean,
+): Promise<FacilitatorResult> {
+  return facilitatorResult(
+    await post(`/api/boards/${encodeURIComponent(id)}/lock`, { key, locked }),
+  );
+}
+
+/** US-11 AC2: deletes a board, its notes and its links, for everyone. */
+export async function deleteBoard(id: string, key: string): Promise<FacilitatorResult> {
+  return facilitatorResult(await post(`/api/boards/${encodeURIComponent(id)}/delete`, { key }));
+}
+
 export async function openBoard(id: string, secret: string): Promise<OpenResult> {
   const response = await post(`/api/boards/${encodeURIComponent(id)}/open`, { secret });
   if (response?.status === 200) {

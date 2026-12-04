@@ -2,7 +2,9 @@
 // wait in each connection until the test calls `process()`, so tests decide the timing.
 import { type Sequencer, catchUp, createSequencer, submit } from "@trama/board";
 import {
+  type ClientFrame,
   type ErrorCode,
+  type Presence,
   type Role,
   type ServerFrame,
   decodeClientFrame,
@@ -14,6 +16,8 @@ export class FakeConnection implements Transport {
   readonly inbox: string[] = [];
   closed = false;
   joined: { clientId: string; author: { id: string; name: string } } | null = null;
+  /** Presence messages this connection sent, oldest first. */
+  readonly presence: Omit<Extract<ClientFrame, { type: "presence" }>, "type">[] = [];
   readonly #events: TransportEvents;
 
   constructor(events: TransportEvents) {
@@ -60,6 +64,10 @@ export class FakeServer {
   readonly connections: FakeConnection[] = [];
   role: Role = "edit";
   title = "Retro";
+  /** Locked boards refuse every change (ADR-0009). */
+  locked = false;
+  /** Who else the welcome says is on the board. */
+  people: Presence[] = [];
   /** When set, `join` answers with this error instead of a welcome. */
   refuse: ErrorCode | null = null;
   /** When false, operations are applied but no answer is sent (a lost answer). */
@@ -108,6 +116,8 @@ export class FakeServer {
         type: "welcome",
         role: this.role,
         title: this.title,
+        locked: this.locked,
+        people: this.people,
         catchUp: catchUp(this.state, frame.since),
       });
       return;
@@ -116,11 +126,16 @@ export class FakeServer {
     if (joined === null) {
       return;
     }
+    if (frame.type === "presence") {
+      connection.presence.push({ cursor: frame.cursor, editing: frame.editing });
+      return;
+    }
     const { sequencer, outcome } = submit(
       this.state,
       { clientId: joined.clientId, clientSeq: frame.clientSeq, base: frame.base, op: frame.op },
       joined.author,
       1_800_000_000_000 + this.state.seq,
+      this.locked ? "locked" : null,
     );
     this.state = sequencer;
     if (!this.answer) {

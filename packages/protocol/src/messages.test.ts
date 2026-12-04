@@ -37,6 +37,9 @@ describe("client frames", () => {
     join,
     { type: "op", clientSeq: 1, base: 0, op: entry.change.op },
     { type: "op", clientSeq: 2, base: 1, op: { type: "vote.add", id: "n1" } },
+    { type: "op", clientSeq: 3, base: 1, op: { type: "note.restore", id: "n1" } },
+    { type: "presence", cursor: { x: 10, y: 20 }, editing: "n1" },
+    { type: "presence", cursor: null, editing: null },
   ])("round-trips $type", (frame) => {
     expect(decodeClientFrame(encodeClientFrame(frame))).toEqual(frame);
   });
@@ -87,8 +90,29 @@ describe("server frames", () => {
       type: "welcome",
       role: "edit",
       title: "Retro",
+      locked: false,
+      people: [
+        {
+          clientId: "tab-b",
+          person: { id: "p2", name: "Ben" },
+          cursor: { x: 5, y: 6 },
+          editing: "n1",
+        },
+        { clientId: "tab-c", person: { id: "p3", name: "Cy" }, cursor: null, editing: null },
+      ],
       catchUp: { kind: "entries", entries: [entry] },
     },
+    {
+      type: "presence",
+      clientId: "tab-b",
+      person: { id: "p2", name: "Ben" },
+      cursor: { x: 120, y: 40 },
+      editing: null,
+    },
+    { type: "left", clientId: "tab-b" },
+    { type: "locked", locked: true },
+    { type: "error", code: "deleted" },
+    { type: "rejected", clientSeq: 5, code: "locked" },
     { type: "applied", entry },
     { type: "ack", clientSeq: 3 },
     { type: "rejected", clientSeq: 3, code: "board-full" },
@@ -104,6 +128,8 @@ describe("server frames", () => {
       type: "welcome",
       role: "view",
       title: "Retro",
+      locked: true,
+      people: [],
       catchUp: { kind: "snapshot", board, seq: 1 },
     };
 

@@ -3,6 +3,7 @@
  * and PostgreSQL (CLAUDE.md §4). Connections are cut and answers dropped on purpose with
  * `routeWebSocket`, so US-06 is tested the way it happens: on the wire.
  */
+import { readFile } from "node:fs/promises";
 import {
   type Browser,
   type Locator,
@@ -93,10 +94,24 @@ async function drag(
   await page.mouse.up();
 }
 
-/** A person's network, which the test can cut, restore, or make lose the server's answers. */
+/** US-01 then US-02 for the person who created the board, who keeps its facilitator key. */
+async function createAndJoin(page: Page, title: string, name: string): Promise<Links> {
+  const links = await createBoard(page, title);
+  await page.getByRole("button", { name: "Open the board" }).click();
+  await page.getByLabel("Your name").fill(name);
+  await page.getByRole("button", { name: "Join the board" }).click();
+  await expect(page.getByRole("status")).toHaveText("Live");
+  return links;
+}
+
+/**
+ * A person's network, which the test can cut, restore, make lose the server's answers, or
+ * make go silent: nothing reaches the server and nothing says so, like Wi-Fi that died.
+ */
 class Network {
   online = true;
   loseAnswers = false;
+  silent = false;
   readonly #open: { page: WebSocketRoute; server: WebSocketRoute }[] = [];
 
   async attach(page: Page): Promise<void> {
@@ -106,6 +121,11 @@ class Network {
         return;
       }
       const server = socket.connectToServer();
+      socket.onMessage((message) => {
+        if (!this.silent) {
+          server.send(message);
+        }
+      });
       server.onMessage((message) => {
         if (!this.loseAnswers) {
           socket.send(message);
@@ -129,10 +149,7 @@ test("people on one board see each other's notes, moves and deletions (US-01–U
 }) => {
   const ana = await person(browser);
   const ben = await person(browser);
-  const links = await createBoard(ana, "Sprint 12 retro");
-  await ana.getByRole("button", { name: "Open the board" }).click();
-  await ana.getByLabel("Your name").fill("Ana");
-  await ana.getByRole("button", { name: "Join the board" }).click();
+  const links = await createAndJoin(ana, "Sprint 12 retro", "Ana");
   await join(ben, links.edit, "Ben");
   await expect(ben.getByRole("heading", { name: "Sprint 12 retro" })).toBeVisible();
 
@@ -312,4 +329,182 @@ test("the person whose text was replaced is told who replaced it (US-05 AC2)", a
   await expect(noteWith(ana, "From Ben").getByText("Replaced by Ben")).toBeVisible();
   await expect(ana.getByText("Ben replaced the text you wrote on a note.")).toBeVisible();
   await expect(noteWith(ben, "From Ben").getByText(/Replaced by/)).toHaveCount(0);
+});
+
+test("everyone sees who is here, where they point and who is typing (US-07)", async ({
+  browser,
+}) => {
+  const ana = await person(browser);
+  const ben = await person(browser);
+  const network = new Network();
+  await network.attach(ben);
+  const links = await createBoard(ana, "Who is here");
+  await join(ana, links.edit, "Ana");
+  await join(ben, links.edit, "Ben");
+  await addNote(ana, "Talk about this");
+  await expect(noteWith(ben, "Talk about this")).toBeVisible();
+
+  // AC1: everyone is listed, each with a color.
+  await expect(ana.getByRole("list", { name: "On this board: Ana (you), Ben" })).toBeVisible();
+  await expect(ben.getByRole("list", { name: "On this board: Ben (you), Ana" })).toBeVisible();
+
+  // AC2: Ben's pointer moves on Ana's screen, with his name.
+  const board = ben.getByLabel("Board", { exact: true });
+  await board.hover({ position: { x: 700, y: 420 } });
+  const cursor = ana.locator(".cursor").filter({ hasText: "Ben" });
+  await expect(cursor).toBeVisible();
+  const first = await cursor.getAttribute("style");
+  await board.hover({ position: { x: 900, y: 500 } });
+  await expect.poll(() => cursor.getAttribute("style")).not.toBe(first);
+
+  // AC4: while Ben types in the note, Ana sees his name on it.
+  await noteWith(ben, "Talk about this").dblclick();
+  await expect(noteWith(ana, "Talk about this").getByText("Ben is typing…")).toBeVisible();
+  await ben.keyboard.press("Escape");
+  await expect(noteWith(ana, "Talk about this").getByText("Ben is typing…")).toHaveCount(0);
+
+  // AC3: Ben's Wi-Fi dies without a word; he is gone from Ana's screen within 5 seconds.
+  network.silent = true;
+  const silentFrom = Date.now();
+  await expect(ana.getByRole("list", { name: "On this board: Ana (you)" })).toBeVisible({
+    timeout: 10_000,
+  });
+  const gone = Date.now() - silentFrom;
+  test
+    .info()
+    .annotations.push({ type: "silent person gone after (ms)", description: String(gone) });
+  expect(gone).toBeLessThan(5_000);
+  await expect(cursor).toHaveCount(0);
+});
+
+test("votes count once per person, even when everyone votes at once (US-08)", async ({
+  browser,
+}) => {
+  const ana = await person(browser);
+  const ben = await person(browser);
+  const cy = await person(browser);
+  const links = await createBoard(ana, "Dot voting");
+  await join(ana, links.edit, "Ana");
+  await join(ben, links.edit, "Ben");
+  await join(cy, links.edit, "Cy");
+  await addNote(ana, "Fix the build");
+  for (const page of [ben, cy]) {
+    await expect(noteWith(page, "Fix the build")).toBeVisible();
+  }
+
+  // AC2: three votes at the same moment.
+  await Promise.all(
+    [ana, ben, cy].map((page) =>
+      noteWith(page, "Fix the build").getByRole("button", { name: /^Vote/ }).click(),
+    ),
+  );
+  for (const page of [ana, ben, cy]) {
+    await expect(noteWith(page, "Fix the build").getByLabel(/3 votes/)).toBeVisible();
+  }
+
+  // AC1: a vote can be taken back.
+  await noteWith(ben, "Fix the build")
+    .getByRole("button", { name: /Take back my vote/ })
+    .click();
+  for (const page of [ana, ben, cy]) {
+    await expect(noteWith(page, "Fix the build").getByLabel(/2 votes/)).toBeVisible();
+  }
+  await expect(
+    noteWith(ben, "Fix the build").getByRole("button", { name: /^Vote/ }),
+  ).toHaveAttribute("aria-pressed", "false");
+});
+
+test("undo and redo my own changes, but never someone else's (US-09)", async ({ browser }) => {
+  const ana = await person(browser);
+  const ben = await person(browser);
+  const links = await createBoard(ana, "Oops");
+  await join(ana, links.edit, "Ana");
+  await join(ben, links.edit, "Ben");
+  await addNote(ana, "Mine");
+  const onBen = noteWith(ben, "Mine");
+  await expect(onBen).toBeVisible();
+  const start = await positionOf(onBen);
+
+  // AC1: a drag undoes in one step, and redoes.
+  await drag(noteWith(ana, "Mine"), { x: 240, y: 80 });
+  await expect.poll(() => positionOf(onBen)).not.toBe(start);
+  const moved = await positionOf(onBen);
+  await ana.keyboard.press("Control+z");
+  await expect.poll(() => positionOf(onBen)).toBe(start);
+  await ana.keyboard.press("Control+Shift+z");
+  await expect.poll(() => positionOf(onBen)).toBe(moved);
+
+  // AC3: undoing a deletion brings the note back for everyone, votes included.
+  await onBen.getByRole("button", { name: /^Vote/ }).click();
+  await expect(noteWith(ana, "Mine").getByLabel(/1 vote\b/)).toBeVisible();
+  await noteWith(ana, "Mine").hover();
+  await ana.getByRole("button", { name: "Delete note" }).click();
+  await expect(ben.getByRole("article")).toHaveCount(0);
+  await ana.keyboard.press("Control+z");
+  await expect(noteWith(ben, "Mine").getByLabel(/1 vote\b/)).toBeVisible();
+
+  // AC2: Ben rewrites the text; Ana's move still undoes, her text does not.
+  await editNote(noteWith(ben, "Mine"), "Ben's now");
+  await expect(noteWith(ana, "Ben's now")).toBeVisible();
+  await ana.getByRole("button", { name: "Undo" }).click();
+  await expect.poll(() => positionOf(noteWith(ben, "Ben's now"))).toBe(start);
+  await ana.getByRole("button", { name: "Undo" }).click();
+  await expect(ana.getByText("Not undone: Ben changed that note after you.")).toBeVisible();
+  await expect(noteWith(ben, "Ben's now")).toBeVisible();
+});
+
+test("the board downloads as Markdown, most voted first (US-10)", async ({ browser }) => {
+  const ana = await person(browser);
+  const ben = await person(browser);
+  const links = await createBoard(ana, "Retro: week 49");
+  await join(ana, links.edit, "Ana");
+  await join(ben, links.edit, "Ben");
+  await addNote(ana, "Fewer *meetings*", { x: 200, y: 200 });
+  await addNote(ana, "Pair more", { x: 500, y: 200 });
+  await noteWith(ben, "Pair more").getByRole("button", { name: /^Vote/ }).click();
+  await expect(noteWith(ana, "Pair more").getByLabel(/1 vote\b/)).toBeVisible();
+
+  const download = ana.waitForEvent("download");
+  await ana.getByRole("button", { name: "Export" }).click();
+  const file = await download;
+  expect(file.suggestedFilename()).toBe("retro-week-49.md");
+  const markdown = await readFile(await file.path(), "utf8");
+
+  expect(markdown).toContain("# Retro\\: week 49");
+  expect(markdown).toContain("## Yellow (2 notes)");
+  // AC1: most voted first, with author and votes; AC2: text cannot become Markdown.
+  expect(markdown.indexOf("Pair more")).toBeLessThan(markdown.indexOf("Fewer"));
+  expect(markdown).toContain("— Ana, 1 vote");
+  expect(markdown).toContain("Fewer \\*meetings\\*");
+});
+
+test("the facilitator locks, unlocks and deletes the board for everyone (US-11)", async ({
+  browser,
+}) => {
+  const ana = await person(browser);
+  const ben = await person(browser);
+  const links = await createAndJoin(ana, "Closing time", "Ana");
+  await join(ben, links.edit, "Ben");
+  // Only the browser that created the board holds the key.
+  await expect(ben.getByRole("button", { name: "Lock" })).toHaveCount(0);
+
+  // AC1: locked at once for everyone, and unlocked again.
+  await ana.getByRole("button", { name: "Lock" }).click();
+  await expect(ben.getByText(/The facilitator locked this board/)).toBeVisible();
+  await expect(ben.getByRole("button", { name: "Add note" })).toHaveCount(0);
+  await ben.getByLabel("Board", { exact: true }).dblclick({ position: { x: 300, y: 300 } });
+  await expect(ben.getByRole("article")).toHaveCount(0);
+
+  await ana.getByRole("button", { name: "Unlock" }).click();
+  await expect(ben.getByText(/The facilitator locked this board/)).toHaveCount(0);
+  await addNote(ben, "After the lock");
+  await expect(noteWith(ana, "After the lock")).toBeVisible();
+
+  // AC2: deleted for everyone, after a confirmation; the links stop working.
+  ana.once("dialog", (dialog) => void dialog.accept());
+  await ana.getByRole("button", { name: "Delete board" }).click();
+  await expect(ben.getByRole("heading", { name: "This board was deleted" })).toBeVisible();
+  await expect(ana.getByRole("heading", { name: "This board was deleted" })).toBeVisible();
+  await ben.reload();
+  await expect(ben.getByRole("heading", { name: "Board not found" })).toBeVisible();
 });

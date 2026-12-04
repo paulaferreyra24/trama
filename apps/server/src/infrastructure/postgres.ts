@@ -30,6 +30,7 @@ interface BoardRow {
   view_hash: Buffer;
   facilitator_hash: Buffer;
   created_at: string;
+  locked: boolean;
 }
 
 export class PostgresBoards implements Boards {
@@ -41,8 +42,8 @@ export class PostgresBoards implements Boards {
 
   async create(board: StoredBoard): Promise<void> {
     await this.#pool.query(
-      `insert into boards (id, title, edit_hash, view_hash, facilitator_hash, created_at)
-       values ($1, $2, $3, $4, $5, $6)`,
+      `insert into boards (id, title, edit_hash, view_hash, facilitator_hash, created_at, locked)
+       values ($1, $2, $3, $4, $5, $6, $7)`,
       [
         board.id,
         board.title,
@@ -50,8 +51,18 @@ export class PostgresBoards implements Boards {
         board.viewHash,
         board.facilitatorHash,
         board.createdAt,
+        board.locked,
       ],
     );
+  }
+
+  async setLocked(id: string, locked: boolean): Promise<void> {
+    await this.#pool.query("update boards set locked = $2 where id = $1", [id, locked]);
+  }
+
+  async delete(id: string): Promise<void> {
+    // Cascades to the log, the clients, the refusals and the snapshots (0001 migration).
+    await this.#pool.query("delete from boards where id = $1", [id]);
   }
 
   async find(id: string): Promise<StoredBoard | null> {
@@ -66,6 +77,7 @@ export class PostgresBoards implements Boards {
           viewHash: row.view_hash,
           facilitatorHash: row.facilitator_hash,
           createdAt: Number(row.created_at),
+          locked: row.locked,
         };
   }
 }

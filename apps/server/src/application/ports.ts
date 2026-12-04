@@ -22,11 +22,16 @@ export interface StoredBoard {
   readonly viewHash: Uint8Array;
   readonly facilitatorHash: Uint8Array;
   readonly createdAt: number;
+  /** Locked by the facilitator: every change is refused (ADR-0009). */
+  readonly locked: boolean;
 }
 
 export interface Boards {
   create(board: StoredBoard): Promise<void>;
   find(id: string): Promise<StoredBoard | null>;
+  setLocked(id: string, locked: boolean): Promise<void>;
+  /** Deletes the board and, with it, its whole log. */
+  delete(id: string): Promise<void>;
 }
 
 export interface Creations {

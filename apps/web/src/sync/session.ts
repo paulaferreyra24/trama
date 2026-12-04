@@ -1,5 +1,6 @@
 import {
   type Author,
+  type Blocked,
   type Board,
   type ClientId,
   type LocalRejection,
@@ -8,17 +9,23 @@ import {
   type RejectionCode,
   type Replica,
   type ReplicaEvent,
+  type Step,
   type Submission,
   act,
+  blocked,
   createReplica,
   disconnect,
   emptyBoard,
   join,
+  mergeSteps,
   receive,
+  stepFor,
   view,
 } from "@trama/board";
 import {
   type ErrorCode,
+  type Point,
+  type Presence,
   RETRYABLE,
   type Role,
   decodeServerFrame,
@@ -30,6 +37,14 @@ export const FIRST_BACKOFF_MS = 500;
 export const MAX_BACKOFF_MS = 10_000;
 /** A connection that leaves waiting changes unanswered this long is treated as dead. */
 export const STALL_MS = 5_000;
+/** A connected client says something at least this often, or the server drops it (ADR-0007). */
+export const KEEPALIVE_MS = 1_500;
+/** Cursor positions are sent at most this often. */
+export const CURSOR_INTERVAL_MS = 100;
+/** After moving a note, the cursor stays hidden this long: the note shows where it is. */
+export const DRAG_QUIET_MS = 300;
+/** Undo remembers this many of my changes (ADR-0008). */
+export const UNDO_LIMIT = 100;
 
 /** One connection attempt, whatever carries it. */
 export interface Transport {
@@ -86,7 +101,20 @@ export type Notice =
       readonly type: "overwritten";
       readonly noteId: NoteId;
       readonly by: Author;
+    }
+  | {
+      readonly id: number;
+      /** An undo or redo was skipped because the note changed since (US-09 AC2). */
+      readonly type: "skipped";
+      readonly action: "undo" | "redo";
+      readonly blocked: Blocked;
     };
+
+/** One entry of the undo or redo stack; `gesture` groups the moves of one drag. */
+interface Entry {
+  readonly step: Step;
+  readonly gesture: string | null;
+}
 
 export interface SessionState {
   readonly status: Status;
@@ -100,6 +128,12 @@ export interface SessionState {
   /** Notes whose text someone replaced without having seen mine (US-05 AC2). */
   readonly overwritten: ReadonlyMap<NoteId, Author>;
   readonly notices: readonly Notice[];
+  /** Everyone else connected, one entry per tab; empty while offline. */
+  readonly people: ReadonlyMap<ClientId, Presence>;
+  /** The facilitator locked the board: nothing can be changed (US-11). */
+  readonly locked: boolean;
+  readonly canUndo: boolean;
+  readonly canRedo: boolean;
 }
 
 export interface SessionOptions {
@@ -131,6 +165,14 @@ export class BoardSession {
   #stall: ReturnType<typeof setTimeout> | null = null;
   #nextNotice = 1;
   #stopped = false;
+  #cursor: Point | null = null;
+  #editing: NoteId | null = null;
+  #presenceSentAt = -Infinity;
+  #movedAt = -Infinity;
+  #cursorTimer: ReturnType<typeof setTimeout> | null = null;
+  #keepalive: ReturnType<typeof setInterval> | null = null;
+  #undo: Entry[] = [];
+  #redo: Entry[] = [];
 
   constructor(options: SessionOptions) {
     this.#options = options;
@@ -145,7 +187,16 @@ export class BoardSession {
       pending: 0,
       overwritten: new Map(),
       notices: [],
+      people: new Map(),
+      locked: false,
+      canUndo: false,
+      canRedo: false,
     };
+  }
+
+  /** Who I am on this board. */
+  get me(): Author {
+    return this.#options.me;
   }
 
   get state(): SessionState {
@@ -180,19 +231,82 @@ export class BoardSession {
 
   /**
    * Makes a change: shown at once, sent when connected, resent until the server answers.
-   * Returns why it cannot be made, if `check` refuses it here already.
+   * Returns why it cannot be made, if `check` refuses it here already. Changes passed the
+   * same `gesture` (the moves of one drag) undo as one.
    */
-  do(op: Operation): LocalRejection | null {
+  do(op: Operation, gesture: string | null = null): LocalRejection | null {
+    const step = stepFor(view(this.#replica), op, this.#options.me.id);
+    return this.#make(op, () => {
+      if (step === null) {
+        return;
+      }
+      const top = this.#undo.at(-1);
+      if (gesture !== null && top?.gesture === gesture) {
+        this.#undo[this.#undo.length - 1] = { step: mergeSteps(top.step, step), gesture };
+      } else {
+        this.#undo = [...this.#undo, { step, gesture }].slice(-UNDO_LIMIT);
+      }
+      this.#redo = [];
+    });
+  }
+
+  /**
+   * Reverts my last change, unless someone changed that note since: then the step is
+   * dropped and I am told why (US-09, ADR-0008).
+   */
+  undo(): LocalRejection | null {
+    return this.#travel("undo");
+  }
+
+  /** Makes again the change I last undid, on the same terms as `undo`. */
+  redo(): LocalRejection | null {
+    return this.#travel("redo");
+  }
+
+  #travel(action: "undo" | "redo"): LocalRejection | null {
+    const from = action === "undo" ? this.#undo : this.#redo;
+    const entry = from.at(-1);
+    if (entry === undefined) {
+      return null;
+    }
+    const guard = action === "undo" ? entry.step.after : entry.step.before;
+    const why = blocked(view(this.#replica), guard, this.#options.me.id);
+    if (why !== null) {
+      from.pop();
+      this.#update({
+        notices: [
+          ...this.#state.notices,
+          { id: this.#nextNotice++, type: "skipped", action, blocked: why },
+        ],
+      });
+      return null;
+    }
+    return this.#make(action === "undo" ? entry.step.undo : entry.step.redo, () => {
+      from.pop();
+      (action === "undo" ? this.#redo : this.#undo).push({ step: entry.step, gesture: null });
+    });
+  }
+
+  /** Applies and sends a change; `remember` updates the undo stacks once it is made. */
+  #make(op: Operation, remember: () => void): LocalRejection | null {
     if (this.#state.role === "view" || this.#state.status === "failed") {
       return "read-only";
+    }
+    if (this.#state.locked) {
+      return "locked";
     }
     const result = act(this.#replica, op, Date.now());
     if (result.rejected !== null) {
       return result.rejected;
     }
     this.#replica = result.replica;
+    remember();
     if (result.send !== null) {
       this.#send([result.send]);
+    }
+    if (op.type === "note.move") {
+      this.#movedAt = Date.now();
+      this.point(null);
     }
     if (op.type === "note.edit" && this.#state.overwritten.has(op.id)) {
       const overwritten = new Map(this.#state.overwritten);
@@ -202,6 +316,39 @@ export class BoardSession {
       this.#update({});
     }
     return null;
+  }
+
+  /**
+   * Where my pointer is on the surface, or null when it left. Sent at most every 100 ms, and
+   * not while I am dragging a note (ADR-0007).
+   */
+  point(cursor: Point | null): void {
+    if (cursor !== null && Date.now() - this.#movedAt < DRAG_QUIET_MS) {
+      return;
+    }
+    if (cursor?.x === this.#cursor?.x && cursor?.y === this.#cursor?.y) {
+      return;
+    }
+    this.#cursor = cursor;
+    if (this.#cursorTimer === null) {
+      const wait = this.#presenceSentAt + CURSOR_INTERVAL_MS - Date.now();
+      if (wait <= 0) {
+        this.#sendPresence();
+      } else {
+        this.#cursorTimer = setTimeout(() => {
+          this.#cursorTimer = null;
+          this.#sendPresence();
+        }, wait);
+      }
+    }
+  }
+
+  /** The note I am typing in, or null; others see it at once. */
+  editing(noteId: NoteId | null): void {
+    if (noteId !== this.#editing) {
+      this.#editing = noteId;
+      this.#sendPresence();
+    }
   }
 
   dismiss(noticeId: number): void {
@@ -264,12 +411,40 @@ export class BoardSession {
       this.#lastError = frame.code;
       return;
     }
+    if (frame.type === "presence" || frame.type === "left") {
+      const people = new Map(this.#state.people);
+      if (frame.type === "left") {
+        people.delete(frame.clientId);
+      } else if (frame.clientId !== this.#options.clientId) {
+        const { clientId, person, cursor, editing } = frame;
+        people.set(clientId, { clientId, person, cursor, editing });
+      }
+      this.#update({ people });
+      return;
+    }
+    if (frame.type === "locked") {
+      this.#update({ locked: frame.locked });
+      return;
+    }
     const result = receive(this.#replica, frame);
     this.#replica = result.replica;
     const welcome: Partial<SessionState> =
-      frame.type === "welcome" ? { status: "online", role: frame.role, title: frame.title } : {};
+      frame.type === "welcome"
+        ? {
+            status: "online",
+            role: frame.role,
+            title: frame.title,
+            locked: frame.locked,
+            people: new Map(
+              frame.people
+                .filter((person) => person.clientId !== this.#options.clientId)
+                .map((person) => [person.clientId, person]),
+            ),
+          }
+        : {};
     if (frame.type === "welcome") {
       this.#attempts = 0;
+      this.#startKeepalive();
     }
     this.#update({ ...welcome, ...this.#events(result.events) });
     if (result.events.some((event) => event.type === "out-of-sync")) {
@@ -284,6 +459,14 @@ export class BoardSession {
     let notices = this.#state.notices;
     let overwritten = this.#state.overwritten;
     for (const event of events) {
+      // Changes waiting when a lock lands are all refused; one notice says it (ADR-0009).
+      const repeated =
+        event.type === "rejected" &&
+        event.code === "locked" &&
+        notices.some((notice) => notice.type === "rejected" && notice.code === "locked");
+      if (repeated) {
+        continue;
+      }
       if (event.type === "rejected" && event.code !== "note-gone") {
         notices = [
           ...notices,
@@ -317,6 +500,40 @@ export class BoardSession {
     this.#watch();
   }
 
+  /** Tells the others where I point and what I type in, if I am on the board. */
+  #sendPresence(): void {
+    if (this.#transport === null || this.#replica.phase !== "online") {
+      return;
+    }
+    this.#presenceSentAt = Date.now();
+    this.#transport.send(
+      encodeClientFrame({
+        type: "presence",
+        cursor: this.#cursor,
+        // A view link never shows as typing (ADR-0007).
+        editing: this.#state.role === "edit" ? this.#editing : null,
+      }),
+    );
+  }
+
+  /** Says where I am now, and keeps saying it so the server knows I am still here. */
+  #startKeepalive(): void {
+    this.#stopKeepalive();
+    if (this.#cursor !== null || this.#editing !== null) {
+      this.#sendPresence();
+    }
+    this.#keepalive = setInterval(() => {
+      this.#sendPresence();
+    }, KEEPALIVE_MS);
+  }
+
+  #stopKeepalive(): void {
+    if (this.#keepalive !== null) {
+      clearInterval(this.#keepalive);
+      this.#keepalive = null;
+    }
+  }
+
   /** While changes wait for an answer, a silent connection is presumed dead. */
   #watch(): void {
     if (
@@ -341,7 +558,12 @@ export class BoardSession {
   #closed(): void {
     this.#transport = null;
     this.#clearStall();
+    this.#stopKeepalive();
     this.#replica = disconnect(this.#replica);
+    // Whoever was here may have left meanwhile; the next welcome says who is.
+    if (this.#state.people.size > 0) {
+      this.#update({ people: new Map() });
+    }
     if (this.#stopped) {
       return;
     }
@@ -370,6 +592,11 @@ export class BoardSession {
 
   #clearTimers(): void {
     this.#clearStall();
+    this.#stopKeepalive();
+    if (this.#cursorTimer !== null) {
+      clearTimeout(this.#cursorTimer);
+      this.#cursorTimer = null;
+    }
     if (this.#retry !== null) {
       clearTimeout(this.#retry);
       this.#retry = null;
@@ -382,6 +609,8 @@ export class BoardSession {
       ...changes,
       board: view(this.#replica),
       pending: this.#replica.pending.length,
+      canUndo: this.#undo.length > 0,
+      canRedo: this.#redo.length > 0,
     };
     for (const listener of this.#listeners) {
       listener();

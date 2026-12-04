@@ -10,6 +10,7 @@ import {
 } from "@trama/board";
 import { type KeyboardEvent, type PointerEvent, useRef, useState } from "react";
 import { DragSender } from "../sync/drag.ts";
+import { typingText } from "./people.ts";
 
 export const NOTE_WIDTH = 200;
 export const NOTE_HEIGHT = 140;
@@ -28,13 +29,21 @@ interface Gesture {
 
 const clamp = (value: number, max: number): number => Math.max(0, Math.min(Math.round(value), max));
 
+/** Names drags apart; they only need to differ from each other. */
+let nextGesture = 1;
+
 export function NoteCard(props: {
   note: Note;
   editable: boolean;
   editing: boolean;
   overwrittenBy: Author | null;
-  act: (op: Operation) => LocalRejection | null;
+  /** Makes a change; the moves of one drag share a `gesture` so they undo as one. */
+  act: (op: Operation, gesture?: string) => LocalRejection | null;
   onEdit: (editing: boolean) => void;
+  /** Other people typing in this note right now (US-07 AC2). */
+  typing: readonly Author[];
+  /** Whether my vote is on this note (US-08). */
+  voted: boolean;
   onAcknowledge: () => void;
 }) {
   const { note, editable, editing, act } = props;
@@ -49,6 +58,7 @@ export function NoteCard(props: {
       return;
     }
     event.currentTarget.setPointerCapture(event.pointerId);
+    const key = `drag-${String(nextGesture++)}`;
     gesture.current = {
       pointerId: event.pointerId,
       startX: event.clientX,
@@ -56,7 +66,7 @@ export function NoteCard(props: {
       originX: note.x,
       originY: note.y,
       sender: new DragSender((x, y) => {
-        act({ type: "note.move", id: note.id, x, y });
+        act({ type: "note.move", id: note.id, x, y }, key);
       }),
       at: null,
     };
@@ -139,7 +149,21 @@ export function NoteCard(props: {
         </p>
       )}
       <footer className="note-footer">
-        <span className="note-author">{note.author.name}</span>
+        {props.typing.length > 0 ? (
+          <span className="typing" role="status">
+            {typingText(props.typing)}
+          </span>
+        ) : (
+          <span className="note-author">{note.author.name}</span>
+        )}
+        <Votes
+          count={note.votes.length}
+          voted={props.voted}
+          editable={editable}
+          onToggle={() => {
+            act({ type: props.voted ? "vote.remove" : "vote.add", id: note.id });
+          }}
+        />
         {props.overwrittenBy !== null && (
           <span className="overwritten">
             Replaced by {props.overwrittenBy.name}
@@ -176,6 +200,30 @@ export function NoteCard(props: {
         </div>
       )}
     </article>
+  );
+}
+
+/** The vote count, and on an edit link the button that gives or takes back my vote. */
+function Votes(props: { count: number; voted: boolean; editable: boolean; onToggle: () => void }) {
+  const { count, voted } = props;
+  const label = `${String(count)} ${count === 1 ? "vote" : "votes"}`;
+  if (!props.editable) {
+    return count === 0 ? null : (
+      <span className="votes" aria-label={label}>
+        ▲ {count}
+      </span>
+    );
+  }
+  return (
+    <button
+      type="button"
+      className={voted ? "votes voted" : "votes"}
+      aria-pressed={voted}
+      aria-label={voted ? `Take back my vote (${label})` : `Vote (${label})`}
+      onClick={props.onToggle}
+    >
+      ▲ {count}
+    </button>
   );
 }
 

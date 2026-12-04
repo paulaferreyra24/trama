@@ -8,8 +8,13 @@ import type { Rooms, Seat } from "../application/rooms.ts";
 export const RATE = { perSecond: 30, burst: 60 } as const;
 /** Largest frame accepted; a full note edit is far below it. */
 export const MAX_FRAME_BYTES = 64 * 1024;
-/** How often a silent connection is checked; one missed pong ends it. */
-export const HEARTBEAT_MS = 30_000;
+/**
+ * A connection not heard from for this long is closed (ADR-0007). Clients send presence at
+ * least every 1.5 s, so this allows two lost or late messages.
+ */
+export const SILENCE_MS = 4_000;
+/** How often connections are checked for silence. */
+const SILENCE_CHECK_MS = 500;
 
 /** WebSocket close code for an error: 4000 plus its place in `ERROR_CODES`. */
 export function closeCodeOf(code: ErrorCode): number {
@@ -47,7 +52,7 @@ export class TokenBucket {
  */
 export function serveConnection(
   socket: WebSocket,
-  deps: { rooms: Rooms; clock: Clock; log: FastifyBaseLogger },
+  deps: { rooms: Rooms; clock: Clock; log: FastifyBaseLogger; silenceMs?: number },
 ): void {
   const { rooms, clock, log } = deps;
   const bucket = new TokenBucket(RATE.perSecond, RATE.burst, clock.now());
@@ -101,24 +106,27 @@ export function serveConnection(
       peer.close("not-joined");
       return;
     }
+    if (frame.type === "presence") {
+      rooms.presence(seat, frame);
+      return;
+    }
     await rooms.submit(seat, frame);
   };
 
-  let alive = true;
-  const heartbeat = setInterval(() => {
-    if (!alive) {
-      socket.terminate();
-      return;
-    }
-    alive = false;
-    socket.ping();
-  }, HEARTBEAT_MS);
-  socket.on("pong", () => {
-    alive = true;
-  });
+  // Liveness by silence, not ping: browsers answer pings without the page (ADR-0007).
+  const silenceMs = deps.silenceMs ?? SILENCE_MS;
+  let heard = performance.now();
+  const watchdog = setInterval(
+    () => {
+      if (performance.now() - heard > silenceMs) {
+        socket.terminate();
+      }
+    },
+    Math.min(SILENCE_CHECK_MS, silenceMs),
+  );
 
   socket.on("message", (data, isBinary) => {
-    alive = true;
+    heard = performance.now();
     if (ended) {
       return;
     }
@@ -144,7 +152,7 @@ export function serveConnection(
 
   socket.on("close", () => {
     ended = true;
-    clearInterval(heartbeat);
+    clearInterval(watchdog);
     queue = queue
       .then(async () => {
         if (seat !== null) {

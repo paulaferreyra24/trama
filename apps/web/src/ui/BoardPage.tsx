@@ -1,10 +1,11 @@
 import type { Role } from "@trama/protocol";
 import { useEffect, useMemo, useState } from "react";
-import { openBoard } from "../sync/api.ts";
+import { deleteBoard, lockBoard, openBoard } from "../sync/api.ts";
 import { Identity, randomId } from "../sync/identity.ts";
 import { socketUrl } from "../sync/links.ts";
 import { BoardSession, webSocket } from "../sync/session.ts";
 import { BoardView } from "./BoardView.tsx";
+import type { Facilitator } from "./FacilitatorControls.tsx";
 import { Message } from "./Message.tsx";
 import { NameForm } from "./NameForm.tsx";
 import { failureText } from "./messages.ts";
@@ -76,14 +77,13 @@ export function BoardPage(props: { id: string; secret: string }) {
           />
         );
       }
-      return (
-        <LiveBoard id={id} secret={secret} name={name} participantId={identity.participantId} />
-      );
+      return <LiveBoard id={id} secret={secret} name={name} identity={identity} />;
   }
 }
 
-function LiveBoard(props: { id: string; secret: string; name: string; participantId: string }) {
-  const { id, secret, name, participantId } = props;
+function LiveBoard(props: { id: string; secret: string; name: string; identity: Identity }) {
+  const { id, secret, name, identity } = props;
+  const participantId = identity.participantId;
   const session = useMemo(
     () =>
       new BoardSession({
@@ -104,5 +104,22 @@ function LiveBoard(props: { id: string; secret: string; name: string; participan
     };
   }, [session]);
 
-  return <BoardView session={session} />;
+  // Only the browser that created the board holds its key (ADR-0003, ADR-0009).
+  const facilitator = useMemo((): Facilitator | null => {
+    const key = identity.facilitatorKey(id);
+    return key === null
+      ? null
+      : {
+          lock: (locked) => lockBoard(id, key, locked),
+          remove: async () => {
+            const result = await deleteBoard(id, key);
+            if (result === "ok") {
+              identity.forgetFacilitatorKey(id);
+            }
+            return result;
+          },
+        };
+  }, [id, identity]);
+
+  return <BoardView session={session} facilitator={facilitator} />;
 }

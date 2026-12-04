@@ -102,12 +102,17 @@ function remember(record: ClientRecord, clientSeq: number, code: RejectionCode):
 /**
  * Decides what happens to an operation a client sent. `by` comes from the connection the
  * operation arrived on and `now` from the server's clock — never from the message.
+ *
+ * `refuse` turns down a new operation for a reason outside the board's rules, such as a
+ * locked board (US-11). The refusal is remembered like any other, so the client's numbers
+ * stay contiguous and a resend gets the same answer (ADR-0004).
  */
 export function submit(
   sequencer: Sequencer,
   submission: Submission,
   by: Author,
   now: number,
+  refuse: RejectionCode | null = null,
 ): { readonly sequencer: Sequencer; readonly outcome: Outcome } {
   const { clientId, clientSeq } = submission;
   const record = sequencer.clients.get(clientId) ?? NEW_CLIENT;
@@ -121,7 +126,7 @@ export function submit(
   }
 
   const change: Change = { op: submission.op, by, at: now };
-  const code = check(sequencer.board, change);
+  const code = refuse ?? check(sequencer.board, change);
   if (code !== null) {
     const clients = new Map(sequencer.clients).set(clientId, remember(record, clientSeq, code));
     return { sequencer: { ...sequencer, clients }, outcome: { kind: "rejected", clientSeq, code } };

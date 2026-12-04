@@ -137,7 +137,7 @@ that I never lose or repeat work.
 
 ## Epic 3 — Facilitation
 
-### US-07 See who is here — `todo`
+### US-07 See who is here — `done`
 
 As a participant, I want to see who is on the board and where they are pointing, so that
 we can talk about the same note.
@@ -147,7 +147,13 @@ we can talk about the same note.
 - AC3: Someone who closes the tab or loses connection disappears within 5 seconds.
 - AC4: While someone is typing in a note, others see their name on that note.
 
-### US-08 Vote on notes — `todo`
+  _M4: presence travels beside the operations, never stored (ADR-0007). Checked in two
+  browsers: the list shows both people in their colors, Ben's cursor moves on Ana's screen
+  with his name, and "Ben is typing…" shows on the note he opens. A tab that closes is gone
+  at once; a connection that goes silent is closed after 4 s, and the end-to-end test
+  measures it gone from the other screen in under 5 s._
+
+### US-08 Vote on notes — `done`
 
 As a participant, I want to vote for the notes I agree with, so that we can choose what to
 talk about first.
@@ -156,7 +162,11 @@ talk about first.
 - AC2: The count is right for everyone even when many people vote on the same note at once.
 - AC3: Voting twice on the same note, for example after a reconnect, still counts once.
 
-### US-09 Undo my changes — `todo`
+  _M4: a vote button with the count on every note; a view link sees the count only. Three
+  browsers voting at the same moment all end at 3 (end-to-end), and a vote holds a
+  participant id, so a repeat counts once (board model tests)._
+
+### US-09 Undo my changes — `done`
 
 As a participant, I want to undo my last changes, so that a mistake is easy to fix.
 
@@ -166,7 +176,13 @@ As a participant, I want to undo my last changes, so that a mistake is easy to f
   me, my undo of it is skipped and I am told why.
 - AC3: Undoing a deletion brings the note back for everyone, with its text, color and votes.
 
-### US-10 Export the board — `todo`
+  _M4: undo and redo send new, guarded operations (ADR-0008), from the keyboard or the
+  header buttons. Checked in the browser (Ctrl+Z took back a vote for the other person too)
+  and end-to-end: a drag undoes in one step, a deleted note comes back with its vote, and
+  after Ben rewrites the text Ana's undo of her move works while her text undo is skipped
+  with "Not undone: Ben changed that note after you."_
+
+### US-10 Export the board — `done`
 
 As a facilitator, I want to download the board as Markdown, so that I can keep the result
 of the session.
@@ -174,7 +190,12 @@ of the session.
 - AC1: The export lists the notes grouped by color, most voted first, with author and votes.
 - AC2: Note text is escaped so it cannot break the Markdown structure.
 
-### US-11 Lock and delete a board — `todo`
+  _M4: an Export button downloads `<title>.md`, made in the browser from the board everyone
+  sees (`packages/board/src/export.ts`). Anyone on the board may export; nothing in it is
+  hidden from them. The end-to-end test reads the downloaded file; Markdown parsing tests
+  check that no note text turns into structure._
+
+### US-11 Lock and delete a board — `done`
 
 As a facilitator, I want to close a board when the session ends, so that the result stays
 as it was.
@@ -183,6 +204,13 @@ as it was.
   once, and the server rejects changes while it is locked. I can unlock it again.
 - AC2: With the facilitator key I can delete the board; everyone on it is told and
   disconnected, and its links answer 404.
+
+  _M4: `POST /api/boards/:id/lock` and `/delete`, ordered with the operations inside the
+  board's room (ADR-0009). Checked in two browsers: locking showed Ben the banner and hid
+  every editing control at once, and unlocking gave them back. Deleting, after a
+  confirmation, was checked end-to-end in real browsers: both see "This board was deleted"
+  and the link then answers "Board not found"; integration tests check the log goes with
+  it._
 
 ## Epic 4 — Operation
 

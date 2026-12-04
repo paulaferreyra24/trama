@@ -1,5 +1,6 @@
 import { buildApp } from "./api/app.ts";
 import { CreateBoard, OpenBoard } from "./application/boards.ts";
+import { Facilitate } from "./application/facilitate.ts";
 import { Rooms } from "./application/rooms.ts";
 import { createPool, migrate } from "./infrastructure/database.ts";
 import {
@@ -20,6 +21,7 @@ await migrate(pool);
 const boards = new PostgresBoards(pool);
 const secrets = new NodeSecrets();
 const clock = new SystemClock();
+const rooms = new Rooms({ boards, log: new PostgresOperationLog(pool), secrets, clock });
 const app = buildApp({
   logger: true,
   trustProxy,
@@ -31,7 +33,8 @@ const app = buildApp({
       clock,
     }),
     openBoard: new OpenBoard({ boards, secrets }),
-    rooms: new Rooms({ boards, log: new PostgresOperationLog(pool), secrets, clock }),
+    facilitate: new Facilitate({ boards, secrets, rooms }),
+    rooms,
     clock,
   },
 });

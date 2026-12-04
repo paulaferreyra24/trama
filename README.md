@@ -3,9 +3,10 @@
 A realtime board for retrospectives and brainstorms. Open a link, pick a name, and add,
 move, edit and vote on sticky notes while everyone else's changes and cursors appear live.
 
-> **Status:** M3 done — create a board, share its links, and add, move, edit, recolor and
-> delete notes live with others, through dropped connections. Next: presence, votes, undo
-> and export (M4). See the [roadmap](docs/roadmap.md).
+> **Status:** M4 done — create a board, share its links, and work on notes live with others
+> through dropped connections: see who is here and where they point, vote, undo and redo,
+> export to Markdown, and lock or delete the board as its facilitator. Next: two server
+> instances (M5). See the [roadmap](docs/roadmap.md).
 
 ## What it guarantees
 

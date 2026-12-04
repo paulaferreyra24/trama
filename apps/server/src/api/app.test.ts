@@ -1,7 +1,8 @@
 import { type ClientFrame, type ServerFrame, decodeServerFrame } from "@trama/protocol";
 import type { FastifyInstance } from "fastify";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CreateBoard, OpenBoard } from "../application/boards.ts";
+import { Facilitate } from "../application/facilitate.ts";
 import { Rooms } from "../application/rooms.ts";
 import {
   FakeSecrets,
@@ -21,11 +22,14 @@ interface Created {
   title: string;
   editSecret: string;
   viewSecret: string;
+  facilitatorKey: string;
 }
 
 /** A test client that keeps every frame and the close code. */
+/** A test connection. Presence and departures are kept apart, so tests of changes ignore them. */
 class Client {
   readonly frames: ServerFrame[] = [];
+  readonly presence: ServerFrame[] = [];
   closeCode: number | null = null;
   readonly #socket: TestSocket;
   readonly #closed: Promise<void>;
@@ -39,7 +43,11 @@ class Client {
       if (frame === null) {
         throw new Error(`not a server frame: ${data.toString("utf8")}`);
       }
-      this.frames.push(frame);
+      if (frame.type === "presence" || frame.type === "left") {
+        this.presence.push(frame);
+      } else {
+        this.frames.push(frame);
+      }
       this.#wake();
     });
     this.#closed = new Promise((resolve) => {
@@ -85,20 +93,27 @@ describe("app", () => {
   let log: MemoryLog;
   const clients: Client[] = [];
 
-  beforeEach(() => {
+  function build(silenceMs?: number): void {
     const boards = new MemoryBoards();
     const secrets = new FakeSecrets();
     const clock = new FixedClock();
     log = new MemoryLog();
+    const rooms = new Rooms({ boards, log, secrets, clock });
     app = buildApp({
       logger: false,
+      ...(silenceMs === undefined ? {} : { silenceMs }),
       deps: {
         createBoard: new CreateBoard({ boards, creations: new MemoryCreations(), secrets, clock }),
         openBoard: new OpenBoard({ boards, secrets }),
-        rooms: new Rooms({ boards, log, secrets, clock }),
+        facilitate: new Facilitate({ boards, secrets, rooms }),
+        rooms,
         clock,
       },
     });
+  }
+
+  beforeEach(() => {
+    build();
   });
 
   afterEach(async () => {
@@ -229,6 +244,62 @@ describe("app", () => {
     });
   });
 
+  describe("facilitator routes (US-11, ADR-0009)", () => {
+    const post = (url: string, body: unknown) =>
+      app.inject({ method: "POST", url, body: body as object });
+
+    it("locks and unlocks, telling everyone on the board", async () => {
+      const board = await create();
+      const ana = await connect();
+      ana.send(join(board.id, board.editSecret, "ana"));
+      expect(await ana.frame()).toMatchObject({ type: "welcome", locked: false });
+
+      const locked = await post(`/api/boards/${board.id}/lock`, {
+        key: board.facilitatorKey,
+        locked: true,
+      });
+
+      expect(locked.statusCode).toBe(200);
+      expect(locked.json()).toEqual({ locked: true });
+      expect(await ana.frame()).toEqual({ type: "locked", locked: true });
+      ana.send(create1);
+      expect(await ana.frame()).toEqual({ type: "rejected", clientSeq: 1, code: "locked" });
+    });
+
+    it("answers a wrong key like a missing board, and refuses a request without a state", async () => {
+      const board = await create();
+
+      for (const key of [board.editSecret, "guess"]) {
+        const response = await post(`/api/boards/${board.id}/lock`, { key, locked: true });
+        expect(response.statusCode).toBe(404);
+        expect((await post(`/api/boards/${board.id}/delete`, { key })).statusCode).toBe(404);
+      }
+      expect(
+        (await post(`/api/boards/${board.id}/lock`, { key: board.facilitatorKey })).statusCode,
+      ).toBe(400);
+      expect(
+        (await post(`/api/boards/nope/lock`, { key: board.facilitatorKey, locked: true }))
+          .statusCode,
+      ).toBe(404);
+    });
+
+    it("deletes a board: everyone on it is disconnected and its links answer 404", async () => {
+      const board = await create();
+      const ana = await connect();
+      ana.send(join(board.id, board.editSecret, "ana"));
+      await ana.frame();
+
+      const deleted = await post(`/api/boards/${board.id}/delete`, { key: board.facilitatorKey });
+
+      expect(deleted.statusCode).toBe(204);
+      expect(await ana.frame()).toEqual({ type: "error", code: "deleted" });
+      await ana.closed();
+      expect(ana.closeCode).toBe(4008);
+      const opened = await post(`/api/boards/${board.id}/open`, { secret: board.editSecret });
+      expect(opened.statusCode).toBe(404);
+    });
+  });
+
   describe("GET /ws", () => {
     it("welcomes a client and broadcasts its operation to everyone on the board", async () => {
       const board = await create();
@@ -285,6 +356,32 @@ describe("app", () => {
 
       expect(eve.frames).toEqual([{ type: "error", code: "not-found" }]);
       expect(eve.closeCode).toBe(closeCodeOf("not-found"));
+    });
+
+    it("closes a connection that goes silent, and tells the others it left (ADR-0007)", async () => {
+      await app.close();
+      build(150);
+      const board = await create();
+      const ana = await connect();
+      const ben = await connect();
+      ana.send(join(board.id, board.editSecret, "ana"));
+      await ana.frame();
+      ben.send(join(board.id, board.editSecret, "ben"));
+      await ben.frame();
+      // Ana keeps talking; Ben says nothing.
+      const keepalive = setInterval(() => {
+        ana.send({ type: "presence", cursor: null, editing: null });
+      }, 50);
+
+      try {
+        await ben.closed();
+        await vi.waitFor(() => {
+          expect(ana.presence.at(-1)).toEqual({ type: "left", clientId: "ben-tab" });
+        });
+      } finally {
+        clearInterval(keepalive);
+      }
+      expect(ana.closeCode).toBeNull();
     });
 
     it("closes on a frame that is not part of the protocol", async () => {

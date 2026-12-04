@@ -19,6 +19,8 @@ export type Operation =
   | { readonly type: "note.edit"; readonly id: NoteId; readonly text: string }
   | { readonly type: "note.recolor"; readonly id: NoteId; readonly color: NoteColor }
   | { readonly type: "note.delete"; readonly id: NoteId }
+  /** Brings a deleted note back as it was when deleted (US-09 AC3). */
+  | { readonly type: "note.restore"; readonly id: NoteId }
   | { readonly type: "vote.add"; readonly id: NoteId }
   | { readonly type: "vote.remove"; readonly id: NoteId };
 
@@ -39,6 +41,8 @@ export const REJECTION_CODES = [
   "note-exists",
   "note-gone",
   "board-full",
+  /** Never returned by `check`: the board was locked by its facilitator (US-11). */
+  "locked",
   /** Never returned by `check`: the server's answer to a change sent through a view link. */
   "read-only",
 ] as const;
@@ -104,6 +108,14 @@ export function check(board: Board, change: Change): RejectionCode | null {
         return "invalid-color";
       }
       break;
+    case "note.restore":
+      if (board.notes.has(op.id)) {
+        return "note-exists";
+      }
+      if (!board.deleted.has(op.id)) {
+        return "note-gone";
+      }
+      return board.notes.size >= LIMITS.notesPerBoard ? "board-full" : null;
     case "note.delete":
     case "vote.add":
     case "vote.remove":
@@ -166,9 +178,22 @@ export function apply(board: Board, change: Change): Board {
         note.color === op.color ? note : { ...note, color: op.color },
       );
     case "note.delete": {
+      const note = board.notes.get(op.id);
+      if (note === undefined) {
+        return board;
+      }
       const notes = new Map(board.notes);
       notes.delete(op.id);
-      return { notes, deleted: new Set(board.deleted).add(op.id) };
+      return { notes, deleted: new Map(board.deleted).set(op.id, note) };
+    }
+    case "note.restore": {
+      const note = board.deleted.get(op.id);
+      if (note === undefined) {
+        return board;
+      }
+      const deleted = new Map(board.deleted);
+      deleted.delete(op.id);
+      return { notes: new Map(board.notes).set(op.id, note), deleted };
     }
     case "vote.add":
       return update(board, op.id, (note) =>
