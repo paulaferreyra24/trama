@@ -10,6 +10,7 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@trama/board": "0.0.0"
+    "@trama/board": "0.0.0",
+    "zod": "^4.6.7"
   }
 }

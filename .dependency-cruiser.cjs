@@ -64,6 +64,16 @@ module.exports = {
       from: {},
       to: { couldNotResolve: true },
     },
+    {
+      name: "declared-in-own-package",
+      comment:
+        "A workspace imports only packages its own package.json lists. npm hoists every " +
+        "package to the root, which hides a missing one until a production install of " +
+        "that workspace leaves it out. Tests and tool configs use the root's dev tools.",
+      severity: "error",
+      from: { pathNot: "([.]test[.]tsx?|(^|/)vite(st)?[.]config[.]ts)$" },
+      to: { dependencyTypes: ["npm-no-pkg", "npm-unknown"] },
+    },
   ],
   options: {
     doNotFollow: { path: "(^|/)node_modules/" },
