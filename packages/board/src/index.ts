@@ -48,4 +48,6 @@ export {
   restoreSequencer,
   submit,
 } from "./sequencer.ts";
+export { escapeMarkdown, toMarkdown } from "./export.ts";
 export { lengthOf, normalizeName, normalizeNoteText, normalizeTitle } from "./text.ts";
+export { type Blocked, type Guard, type Step, blocked, mergeSteps, stepFor } from "./undo.ts";

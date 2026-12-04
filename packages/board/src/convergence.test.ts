@@ -143,7 +143,7 @@ const TEXTS = [
 
 function randomOperation(random: Random, board: Board, person: Person, share: number): Operation {
   const ids = [...board.notes.keys()];
-  const gone = [...board.deleted];
+  const gone = [...board.deleted.keys()];
   const position = random.chance(0.02)
     ? { x: -1, y: random.int(100) }
     : { x: random.int(LIMITS.canvas.width + 1), y: random.int(LIMITS.canvas.height + 1) };
@@ -170,6 +170,13 @@ function randomOperation(random: Random, board: Board, person: Person, share: nu
   }
   if (roll < 0.75) {
     return { type: "note.delete", id };
+  }
+  if (roll < 0.8) {
+    // Undoing a deletion: usually a deleted note, sometimes one that is back already.
+    return {
+      type: "note.restore",
+      id: gone.length > 0 && random.chance(0.8) ? random.pick(gone) : id,
+    };
   }
   return random.chance(0.6) ? { type: "vote.add", id } : { type: "vote.remove", id };
 }

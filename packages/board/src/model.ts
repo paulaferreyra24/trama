@@ -30,22 +30,23 @@ export interface Note {
 }
 
 /**
- * The board as every replica holds it. Deleted ids are kept so that a late operation can
- * never bring a deleted note back, whatever order things arrive in.
+ * The board as every replica holds it. Deleted notes are kept, as they were when deleted,
+ * so that a late operation can never bring one back by accident, and an explicit restore
+ * (undoing a deletion, US-09 AC3) brings it back whole.
  */
 export interface Board {
   readonly notes: ReadonlyMap<NoteId, Note>;
-  readonly deleted: ReadonlySet<NoteId>;
+  readonly deleted: ReadonlyMap<NoteId, Note>;
 }
 
 export function emptyBoard(): Board {
-  return { notes: new Map(), deleted: new Set() };
+  return { notes: new Map(), deleted: new Map() };
 }
 
 /** Plain, canonical form of a board: same board, same JSON. */
 export interface BoardSnapshot {
   readonly notes: readonly Note[];
-  readonly deleted: readonly NoteId[];
+  readonly deleted: readonly Note[];
 }
 
 /** Code-unit order: the same in every engine, unlike `localeCompare`. */
@@ -56,13 +57,13 @@ export function compareIds(a: string, b: string): number {
 export function toSnapshot(board: Board): BoardSnapshot {
   return {
     notes: [...board.notes.values()].sort((a, b) => compareIds(a.id, b.id)),
-    deleted: [...board.deleted].sort(compareIds),
+    deleted: [...board.deleted.values()].sort((a, b) => compareIds(a.id, b.id)),
   };
 }
 
 export function fromSnapshot(snapshot: BoardSnapshot): Board {
   return {
     notes: new Map(snapshot.notes.map((note) => [note.id, note])),
-    deleted: new Set(snapshot.deleted),
+    deleted: new Map(snapshot.deleted.map((note) => [note.id, note])),
   };
 }

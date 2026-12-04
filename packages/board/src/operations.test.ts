@@ -197,3 +197,44 @@ describe("votes", () => {
     expect(apply(removed, by(ANA, { type: "vote.remove", id: "n1" }))).toBe(removed);
   });
 });
+
+describe("note.restore", () => {
+  const withVotes = boardWith(
+    by(ANA, create("n1", { text: "Keep me", color: "green" })),
+    by(BRUNO, { type: "vote.add", id: "n1" }),
+    by(BRUNO, { type: "note.edit", id: "n1", text: "Kept" }),
+  );
+  const deleted = apply(withVotes, by(ANA, { type: "note.delete", id: "n1" }));
+
+  it("brings a deleted note back exactly as it was, votes included (US-09 AC3)", () => {
+    const restored = apply(deleted, by(BRUNO, { type: "note.restore", id: "n1" }));
+
+    expect(restored.notes.get("n1")).toEqual(withVotes.notes.get("n1"));
+    expect(restored.deleted.has("n1")).toBe(false);
+    expect(toSnapshot(restored)).toEqual(toSnapshot(withVotes));
+  });
+
+  it("refuses a note that is not deleted, or never existed", () => {
+    expect(check(withVotes, by(ANA, { type: "note.restore", id: "n1" }))).toBe("note-exists");
+    expect(check(deleted, by(ANA, { type: "note.restore", id: "nope" }))).toBe("note-gone");
+  });
+
+  it("refuses to bring a note back onto a full board", () => {
+    let full = deleted;
+    for (let i = 0; i < LIMITS.notesPerBoard; i++) {
+      full = apply(full, by(ANA, create(`f${String(i)}`)));
+    }
+
+    expect(check(full, by(ANA, { type: "note.restore", id: "n1" }))).toBe("board-full");
+  });
+
+  it("can be deleted and restored again, and a late edit still cannot revive it", () => {
+    const again = apply(
+      apply(deleted, by(ANA, { type: "note.restore", id: "n1" })),
+      by(ANA, { type: "note.delete", id: "n1" }),
+    );
+
+    expect(apply(again, by(BRUNO, { type: "note.edit", id: "n1", text: "late" }))).toBe(again);
+    expect(again.deleted.get("n1")?.text).toBe("Kept");
+  });
+});
