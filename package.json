@@ -11,6 +11,7 @@
   },
   "scripts": {
     "dev": "concurrently --names server,web --prefix-colors blue,magenta \"npm run dev -w @trama/server\" \"npm run dev -w @trama/web\"",
+    "dev:two": "concurrently --names servers,web --prefix-colors blue,magenta \"node scripts/two.ts\" \"npm run dev -w @trama/web\"",
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "lint": "eslint .",
@@ -19,6 +20,7 @@
     "test": "vitest run",
     "test:integration": "vitest run --config vitest.integration.config.ts",
     "test:e2e": "playwright test -c e2e/playwright.config.ts",
+    "test:load": "node scripts/load.ts",
     "build": "npm run build --workspaces --if-present",
     "check": "npm run format:check && npm run lint && npm run typecheck && npm run deps && npm test && npm run build"
   },

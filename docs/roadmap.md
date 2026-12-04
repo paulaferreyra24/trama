@@ -7,7 +7,7 @@
 | M2 — Realtime server | WebSocket protocol, op log in PostgreSQL, acks, resume, snapshots, links     | US-01, US-02, US-06 | done   |
 | M3 — Web client      | Canvas, notes, optimistic edits, offline queue, two-browser end-to-end tests | US-02 … US-06       | done   |
 | M4 — Facilitation    | Presence and cursors, votes, undo, Markdown export, lock and delete          | US-07 … US-11       | done   |
-| M5 — Scale out       | Two instances, fan-out between them, load test                               | US-12               | todo   |
+| M5 — Scale out       | Two instances, fan-out between them, load test                               | US-12               | done   |
 | 1.0 — Release        | Deploy with a demo board                                                     | —                   | todo   |
 
 Milestones are merged into `develop` one at a time; a story moves to `done` only after it

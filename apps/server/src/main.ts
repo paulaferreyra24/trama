@@ -1,7 +1,8 @@
 import { buildApp } from "./api/app.ts";
 import { CreateBoard, OpenBoard } from "./application/boards.ts";
 import { Facilitate } from "./application/facilitate.ts";
-import { Rooms } from "./application/rooms.ts";
+import { HEARTBEAT_MS, Rooms } from "./application/rooms.ts";
+import { PostgresBus } from "./infrastructure/bus.ts";
 import { createPool, migrate } from "./infrastructure/database.ts";
 import {
   PostgresBoards,
@@ -21,7 +22,21 @@ await migrate(pool);
 const boards = new PostgresBoards(pool);
 const secrets = new NodeSecrets();
 const clock = new SystemClock();
-const rooms = new Rooms({ boards, log: new PostgresOperationLog(pool), secrets, clock });
+// Other instances may serve the same boards; they talk through PostgreSQL (ADR-0010).
+const instance = secrets.random(6);
+const bus = new PostgresBus(pool, databaseUrl, {
+  warn: (details, message) => {
+    app.log.warn(details, message);
+  },
+});
+const rooms = new Rooms({
+  boards,
+  log: new PostgresOperationLog(pool),
+  secrets,
+  clock,
+  bus,
+  instance,
+});
 const app = buildApp({
   logger: true,
   trustProxy,
@@ -39,13 +54,24 @@ const app = buildApp({
   },
 });
 
+await bus.listen((announcement) => {
+  rooms.hear(announcement);
+});
+const heartbeat = setInterval(() => {
+  rooms.heartbeat();
+}, HEARTBEAT_MS);
+
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, () => {
+    clearInterval(heartbeat);
+    // Closing the sockets tells the other instances these people left.
     void app
       .close()
+      .then(() => bus.close())
       .then(() => pool.end())
       .then(() => process.exit(0));
   });
 }
 
 await app.listen({ port, host });
+app.log.info({ instance }, "instance started");

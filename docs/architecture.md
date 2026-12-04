@@ -15,9 +15,9 @@
                └──────────── same package: @trama/protocol, @trama/board ────────────┘
 ```
 
-One Node.js service and one PostgreSQL database. The board rules live in one package that
-both ends import (ADR-0001); the server orders every change and the browser rebases its own
-pending changes on top (ADR-0002).
+One Node.js service, run as one or more instances, and one PostgreSQL database. The board
+rules live in one package that both ends import (ADR-0001); the server orders every change
+and the browser rebases its own pending changes on top (ADR-0002).
 
 ```
 packages/
@@ -26,7 +26,7 @@ packages/
 apps/
 ├── server/src/
 │   ├── application/     # use cases + ports.ts (interfaces the use cases need)
-│   ├── infrastructure/  # adapters: PostgreSQL op log and snapshots, clock, random ids
+│   ├── infrastructure/  # adapters: PostgreSQL op log and snapshots, the bus, clock, ids
 │   └── api/             # Fastify app, HTTP routes, WebSocket protocol (composition root)
 └── web/src/
     ├── sync/            # sync engine: connection, pending queue, rebase — no React
@@ -54,7 +54,7 @@ These rules are enforced by dependency-cruiser (`.dependency-cruiser.cjs`) as pa
 | No lost or doubled edits | `clientId` + `clientSeq` on every operation; the server answers a repeat with `ack` or its original refusal, and storage refuses to apply one twice; clients resend pending operations after reconnecting |
 | Feels instant            | Pending operations are applied locally before the server answers                                                                                                                                          |
 | History is kept          | Append-only op log; snapshots are a cache that can be rebuilt from it                                                                                                                                     |
-| Scales out               | One sequencer per board, shared through PostgreSQL (M5)                                                                                                                                                   |
+| Scales out               | Any instance serves any board; each write takes the board's advisory lock and catches up first, and `NOTIFY` tells the other instances (ADR-0010)                                                         |
 
 ## The board model
 
@@ -171,6 +171,37 @@ under an advisory lock. Integration tests (`*.it.test.ts`, `npm run test:integra
 the adapters and the whole server over real sockets against PostgreSQL in Docker
 (Testcontainers), including three clients converging while one keeps dropping.
 
+## Several instances
+
+Any instance may hold a room for any board (ADR-0010). A load balancer spreads connections;
+nothing is sticky.
+
+```
+   browsers ──▶ load balancer ──▶ instance A ─┐  write: advisory lock, catch up, store, NOTIFY
+                              └─▶ instance B ─┤
+                                              ▼
+                                   PostgreSQL ── LISTEN trama ──▶ every instance
+```
+
+- **Writes.** `PostgresOperationLog.write` takes `pg_advisory_xact_lock` for the board, reads
+  what other instances stored since the room's position, whether the board is locked or
+  gone, and the submitting client's record, then lets the room decide with `absorb` and the
+  pure `submit`. The outcome and a `NOTIFY` are committed together, so a notice never
+  describes something that did not happen. Locking and deleting take the same lock.
+- **News.** `infrastructure/bus.ts` listens on one dedicated connection. A room hearing of
+  operation `n` it does not have reads the missing ones and broadcasts them once. If the
+  listening connection drops, it reconnects and every room catches up (`resync`).
+- **Presence** travels on the same channel and is never stored: changes as they happen, a
+  `hello` when an instance loads a board, and every 2 s each instance's people on each live
+  board, in chunks under the 8000-byte limit. People not confirmed for 5 s are dropped, so a
+  crashed instance leaves no ghosts; the 50-person limit counts every instance.
+- **Development and tests.** `scripts/balancer.ts` is a TCP balancer that skips instances
+  that refuse connections; `npm run dev:two` runs two instances behind it. Unit tests run two
+  `Rooms` on one in-memory bus, integration tests two Fastify apps on one database, and the
+  end-to-end suite runs every browser test against two supervised instances, crashing each
+  in turn in one of them. `scripts/load.ts` measures latency between instances
+  ([results](load-test.md)).
+
 ## Web client
 
 The browser side follows ADR-0006. `web/src/sync` is plain TypeScript; `web/src/ui` is React.
@@ -199,5 +230,6 @@ skip — with a notice saying why — any step whose note someone changed since.
 
 Tests at three levels: `session.test.ts` drives sessions against an in-memory server built
 on the real sequencer; component tests render the pages with that server; and the
-Playwright suite in `e2e/` starts PostgreSQL, the server and Vite, then runs several browser
+Playwright suite in `e2e/` starts PostgreSQL, two server instances behind the balancer and
+Vite, then runs several browser
 contexts on one board, cutting connections with `routeWebSocket`.

@@ -34,7 +34,7 @@ beforeEach(async () => {
   boards = new MemoryBoards();
   secrets = new FakeSecrets();
   clock = new FixedClock();
-  log = new MemoryLog();
+  log = new MemoryLog({ boards });
   rooms = new Rooms({ boards, log, secrets, clock });
   const created = await new CreateBoard({
     boards,
@@ -287,7 +287,7 @@ describe("locking (US-11 AC1, ADR-0009)", () => {
     const bruno = await seat(BRUNO);
     await rooms.submit(ana.seat, { clientSeq: 1, base: 0, op: create("n1") });
 
-    await rooms.lock(board.id, "Retro", true);
+    await rooms.lock(board.id, true);
     await rooms.submit(ana.seat, { clientSeq: 2, base: 1, op: create("n2") });
 
     expect(ana.peer.of("locked")).toEqual([{ type: "locked", locked: true }]);
@@ -297,13 +297,13 @@ describe("locking (US-11 AC1, ADR-0009)", () => {
     expect((await boards.find(board.id))?.locked).toBe(true);
 
     // Unlocked, the next number follows on (ADR-0004).
-    await rooms.lock(board.id, "Retro", false);
+    await rooms.lock(board.id, false);
     await rooms.submit(ana.seat, { clientSeq: 3, base: 1, op: create("n3") });
     expect(ana.peer.last()).toMatchObject({ type: "applied", entry: { seq: 2, clientSeq: 3 } });
   });
 
   it("keeps the lock when nobody is on the board, and welcomes with it", async () => {
-    await rooms.lock(board.id, "Retro", true);
+    await rooms.lock(board.id, true);
     expect(rooms.live).toBe(0);
 
     const { peer } = await seat(ANA);
@@ -314,7 +314,7 @@ describe("locking (US-11 AC1, ADR-0009)", () => {
   it("orders a lock with a join at the same moment", async () => {
     const peer = new RecordingPeer();
 
-    await Promise.all([rooms.lock(board.id, "Retro", true), rooms.join(request(ANA), peer)]);
+    await Promise.all([rooms.lock(board.id, true), rooms.join(request(ANA), peer)]);
 
     const told = peer.of("locked").at(-1)?.locked ?? peer.of("welcome")[0]?.locked;
     expect(told).toBe(true);
@@ -326,7 +326,7 @@ describe("deleting (US-11 AC2, ADR-0009)", () => {
     const ana = await seat(ANA);
     const bruno = await seat(BRUNO);
 
-    await rooms.delete(board.id, "Retro");
+    await rooms.delete(board.id);
 
     expect(ana.peer.closedWith).toBe("deleted");
     expect(bruno.peer.closedWith).toBe("deleted");
@@ -337,10 +337,7 @@ describe("deleting (US-11 AC2, ADR-0009)", () => {
   it("does not let a join racing the delete onto the board", async () => {
     const peer = new RecordingPeer();
 
-    const [joined] = await Promise.all([
-      rooms.join(request(ANA), peer),
-      rooms.delete(board.id, "Retro"),
-    ]);
+    const [joined] = await Promise.all([rooms.join(request(ANA), peer), rooms.delete(board.id)]);
 
     expect(joined === "not-found" || peer.closedWith === "deleted").toBe(true);
     expect(rooms.live).toBe(0);

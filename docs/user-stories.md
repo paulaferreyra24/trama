@@ -214,7 +214,7 @@ as it was.
 
 ## Epic 4 — Operation
 
-### US-12 Run more than one server — `todo`
+### US-12 Run more than one server — `done`
 
 As the person running Trama, I want to add a second server instance, so that one machine is
 not a limit and a restart does not end the session.
@@ -223,3 +223,12 @@ not a limit and a restart does not end the session.
   half a second.
 - AC2: Stopping one instance makes its clients reconnect to the other; no change is lost
   or applied twice.
+
+  _M5: any instance serves any board; PostgreSQL orders each board's writes with an advisory
+  lock and announces them with `NOTIFY`, presence included (ADR-0010). Checked with two
+  instances behind `scripts/balancer.ts` and two browsers on different ones: each saw the
+  other's notes at once; killing Ben's instance mid-session moved him to the other, and the
+  note he added meanwhile reached both browsers and the log exactly once. Integration and
+  end-to-end tests crash instances while people keep editing; the
+  [load test](load-test.md) measured a p99 of 207 ms between instances with 200 people on
+  10 boards, and 407 ms on one full board of 50 people._
