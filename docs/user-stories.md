@@ -235,7 +235,7 @@ not a limit and a restart does not end the session.
 
 ## Epic 5 — Release
 
-### US-13 Try a demo board — `doing`
+### US-13 Try a demo board — `done`
 
 As a visitor, I want to open a board that already has notes on it, so that I can see what
 Trama does without gathering a team first.
@@ -247,3 +247,8 @@ Trama does without gathering a team first.
 - AC3: The sample notes are ordinary changes in the board's log, so moving, voting, export
   and every other rule work on them as on anyone's.
 - AC4: It counts towards the hourly limit on new boards (US-01 AC4).
+
+  _Verified by `demo.test.ts` and `app.test.ts`, and in two browsers on the production images
+  behind Caddy and two instances: "Try a demo board" showed the links, the board opened with
+  eight notes and their votes, and a note added in one window appeared in the other, along
+  with its cursor._
