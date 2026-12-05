@@ -1,7 +1,9 @@
+import { restoreSequencer } from "@trama/board";
 import { type ClientFrame, type ServerFrame, decodeServerFrame } from "@trama/protocol";
 import type { FastifyInstance } from "fastify";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CreateBoard, OpenBoard } from "../application/boards.ts";
+import { CreateDemoBoard } from "../application/demo.ts";
 import { Facilitate } from "../application/facilitate.ts";
 import { Rooms } from "../application/rooms.ts";
 import {
@@ -99,11 +101,18 @@ describe("app", () => {
     const clock = new FixedClock();
     log = new MemoryLog({ boards });
     const rooms = new Rooms({ boards, log, secrets, clock });
+    const createBoard = new CreateBoard({
+      boards,
+      creations: new MemoryCreations(),
+      secrets,
+      clock,
+    });
     app = buildApp({
       logger: false,
       ...(silenceMs === undefined ? {} : { silenceMs }),
       deps: {
-        createBoard: new CreateBoard({ boards, creations: new MemoryCreations(), secrets, clock }),
+        createBoard,
+        createDemoBoard: new CreateDemoBoard({ create: createBoard, log, clock }),
         openBoard: new OpenBoard({ boards, secrets }),
         facilitate: new Facilitate({ boards, secrets, rooms }),
         rooms,
@@ -199,6 +208,28 @@ describe("app", () => {
         url: "/api/boards",
         body: { title: "x" },
       });
+
+      expect(response.statusCode).toBe(429);
+      expect(response.json()).toEqual({ error: "too-many" });
+    });
+  });
+
+  describe("POST /api/boards/demo (US-13)", () => {
+    it("creates a board with a sample retro and returns its links once", async () => {
+      const response = await app.inject({ method: "POST", url: "/api/boards/demo" });
+
+      expect(response.statusCode).toBe(201);
+      const board = response.json<Created & { title: string }>();
+      expect(board.title).toBe("Sprint 42 retro (demo)");
+      const stored = await log.load(board.id, 1_000);
+      expect(restoreSequencer({ ...stored, retain: 1_000 }).board.notes.size).toBe(8);
+    });
+
+    it("shares the hourly limit with new boards", async () => {
+      for (let i = 0; i < 10; i++) {
+        await create();
+      }
+      const response = await app.inject({ method: "POST", url: "/api/boards/demo" });
 
       expect(response.statusCode).toBe(429);
       expect(response.json()).toEqual({ error: "too-many" });

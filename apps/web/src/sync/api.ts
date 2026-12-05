@@ -39,6 +39,15 @@ export async function createBoard(title: string): Promise<CreateResult> {
   return { ok: false, reason: response?.status === 429 ? "too-many" : "network" };
 }
 
+/** US-13: a board with a sample retro on it, under the same hourly limit as any board. */
+export async function createDemoBoard(): Promise<CreateResult> {
+  const response = await post("/api/boards/demo", {});
+  if (response?.status === 201) {
+    return { ok: true, board: (await response.json()) as CreatedBoard };
+  }
+  return { ok: false, reason: response?.status === 429 ? "too-many" : "network" };
+}
+
 /** What a facilitator request came to; a wrong key looks like a missing board (ADR-0009). */
 export type FacilitatorResult = "ok" | "not-found" | "network";
 

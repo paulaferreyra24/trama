@@ -232,3 +232,23 @@ not a limit and a restart does not end the session.
   end-to-end tests crash instances while people keep editing; the
   [load test](load-test.md) measured a p99 of 207 ms between instances with 200 people on
   10 boards, and 407 ms on one full board of 50 people._
+
+## Epic 5 — Release
+
+### US-13 Try a demo board — `done`
+
+As a visitor, I want to open a board that already has notes on it, so that I can see what
+Trama does without gathering a team first.
+
+- AC1: One click on the home page opens a new board of my own with a sample retro: notes by
+  three people, in colours, with votes, and a note on how to add, move and vote.
+- AC2: It shows the board's links like any new board, so I can open the edit link in a second
+  window and watch changes and cursors sync.
+- AC3: The sample notes are ordinary changes in the board's log, so moving, voting, export
+  and every other rule work on them as on anyone's.
+- AC4: It counts towards the hourly limit on new boards (US-01 AC4).
+
+  _Verified by `demo.test.ts` and `app.test.ts`, and in two browsers on the production images
+  behind Caddy and two instances: "Try a demo board" showed the links, the board opened with
+  eight notes and their votes, and a note added in one window appeared in the other, along
+  with its cursor._

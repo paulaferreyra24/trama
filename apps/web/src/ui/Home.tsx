@@ -1,6 +1,6 @@
 import { LIMITS, lengthOf } from "@trama/board";
 import { type SyntheticEvent, useState } from "react";
-import { type CreatedBoard, createBoard } from "../sync/api.ts";
+import { type CreateResult, type CreatedBoard, createBoard, createDemoBoard } from "../sync/api.ts";
 import { Identity } from "../sync/identity.ts";
 import { boardLink } from "../sync/links.ts";
 import { CopyButton } from "./CopyButton.tsx";
@@ -21,9 +21,13 @@ export function Home() {
 
   async function submit(event: SyntheticEvent): Promise<void> {
     event.preventDefault();
+    await open(() => createBoard(title));
+  }
+
+  async function open(create: () => Promise<CreateResult>): Promise<void> {
     setBusy(true);
     setProblem(null);
-    const result = await createBoard(title);
+    const result = await create();
     setBusy(false);
     if (!result.ok) {
       setProblem(PROBLEMS[result.reason]);
@@ -136,6 +140,22 @@ export function Home() {
           </p>
         )}
       </form>
+      <section className="demo" aria-label="Demo">
+        <h2>Just looking?</h2>
+        <p className="muted">
+          Open a board with a sample retro already on it. Open its edit link in a second window to
+          watch changes and cursors sync live.
+        </p>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => {
+            void open(createDemoBoard);
+          }}
+        >
+          {busy ? "Opening…" : "Try a demo board"}
+        </button>
+      </section>
     </main>
   );
 }

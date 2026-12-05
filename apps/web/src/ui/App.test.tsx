@@ -78,6 +78,25 @@ describe("Home", () => {
     expect((await screen.findByRole("alert")).textContent).toMatch(/10 boards in the last hour/);
   });
 
+  it("opens a demo board and shows its links (US-13)", async () => {
+    respond(201, {
+      id: "d1",
+      title: "Sprint 42 retro (demo)",
+      editSecret: "edit-secret",
+      viewSecret: "view-secret",
+      facilitatorKey: "key",
+    });
+    render(<App />);
+
+    fireEvent.click(screen.getByRole("button", { name: "Try a demo board" }));
+
+    expect(
+      await screen.findByRole("heading", { name: "Sprint 42 retro (demo) is ready" }),
+    ).toBeDefined();
+    expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe("/api/boards/demo");
+    expect(localStorage.getItem("trama.facilitator.d1")).toBe("key");
+  });
+
   it("does not offer to create a board without a title", () => {
     render(<App />);
 
