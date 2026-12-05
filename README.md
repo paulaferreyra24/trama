@@ -62,6 +62,8 @@ npm run test:load           # load test over two instances on the local database
 The server reads `PORT`, `HOST`, `DATABASE_URL` and `TRUST_PROXY` (set it to `true` behind a
 reverse proxy) and applies its migrations at start.
 
+"Try a demo board" on the home page opens a new board with a sample retro on it (US-13).
+
 ## Container images
 
 Build both from the repository root. `apps/server/Dockerfile` runs one server instance on
