@@ -1,6 +1,7 @@
 import websocket from "@fastify/websocket";
 import Fastify, { type FastifyInstance } from "fastify";
 import type { CreateBoard, OpenBoard } from "../application/boards.ts";
+import type { CreateDemoBoard } from "../application/demo.ts";
 import type { Facilitate } from "../application/facilitate.ts";
 import type { Clock } from "../application/ports.ts";
 import type { Rooms } from "../application/rooms.ts";
@@ -8,6 +9,7 @@ import { MAX_FRAME_BYTES, serveConnection } from "./socket.ts";
 
 export interface AppDeps {
   readonly createBoard: CreateBoard;
+  readonly createDemoBoard: CreateDemoBoard;
   readonly openBoard: OpenBoard;
   readonly facilitate: Facilitate;
   readonly rooms: Rooms;
@@ -56,6 +58,15 @@ export function buildApp(options: AppOptions): FastifyInstance {
     const result = await deps.createBoard.run({ title, address: request.ip });
     if (!result.ok) {
       return reply.code(result.reason === "too-many" ? 429 : 400).send({ error: result.reason });
+    }
+    return reply.code(201).send(result.board);
+  });
+
+  // US-13: a board with a sample retro on it, under the same hourly limit as any board.
+  app.post("/api/boards/demo", async (request, reply) => {
+    const result = await deps.createDemoBoard.run({ address: request.ip });
+    if (!result.ok) {
+      return reply.code(429).send({ error: result.reason });
     }
     return reply.code(201).send(result.board);
   });

@@ -191,7 +191,11 @@ function onSurface(point: Point | null): Point | null {
 }
 
 /** What of an outcome is stored: applied and rejected operations; repeats store nothing. */
-function toStored(outcome: Outcome, after: Sequencer, clientId: ClientId): StoredOutcome | null {
+export function toStored(
+  outcome: Outcome,
+  after: Sequencer,
+  clientId: ClientId,
+): StoredOutcome | null {
   switch (outcome.kind) {
     case "applied":
       return {

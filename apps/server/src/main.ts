@@ -1,5 +1,6 @@
 import { buildApp } from "./api/app.ts";
 import { CreateBoard, OpenBoard } from "./application/boards.ts";
+import { CreateDemoBoard } from "./application/demo.ts";
 import { Facilitate } from "./application/facilitate.ts";
 import { HEARTBEAT_MS, Rooms } from "./application/rooms.ts";
 import { PostgresBus } from "./infrastructure/bus.ts";
@@ -29,24 +30,27 @@ const bus = new PostgresBus(pool, databaseUrl, {
     app.log.warn(details, message);
   },
 });
+const log = new PostgresOperationLog(pool);
 const rooms = new Rooms({
   boards,
-  log: new PostgresOperationLog(pool),
+  log,
   secrets,
   clock,
   bus,
   instance,
 });
+const createBoard = new CreateBoard({
+  boards,
+  creations: new PostgresCreations(pool),
+  secrets,
+  clock,
+});
 const app = buildApp({
   logger: true,
   trustProxy,
   deps: {
-    createBoard: new CreateBoard({
-      boards,
-      creations: new PostgresCreations(pool),
-      secrets,
-      clock,
-    }),
+    createBoard,
+    createDemoBoard: new CreateDemoBoard({ create: createBoard, log, clock }),
     openBoard: new OpenBoard({ boards, secrets }),
     facilitate: new Facilitate({ boards, secrets, rooms }),
     rooms,

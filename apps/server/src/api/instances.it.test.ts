@@ -7,6 +7,7 @@ import type { ClientFrame } from "@trama/protocol";
 import type { FastifyInstance } from "fastify";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { CreateBoard, OpenBoard } from "../application/boards.ts";
+import { CreateDemoBoard } from "../application/demo.ts";
 import { Facilitate } from "../application/facilitate.ts";
 import { HEARTBEAT_MS, RETAIN, Rooms } from "../application/rooms.ts";
 import { PostgresBus } from "../infrastructure/bus.ts";
@@ -43,23 +44,26 @@ async function startInstance(db: TestDatabase, name: string): Promise<Instance> 
   const boards = new PostgresBoards(pool);
   const secrets = new NodeSecrets();
   const clock = new SystemClock();
+  const log = new PostgresOperationLog(pool);
   const rooms = new Rooms({
     boards,
-    log: new PostgresOperationLog(pool),
+    log,
     secrets,
     clock,
     bus,
     instance: name,
   });
+  const createBoard = new CreateBoard({
+    boards,
+    creations: new PostgresCreations(pool),
+    secrets,
+    clock,
+  });
   const app: FastifyInstance = buildApp({
     logger: false,
     deps: {
-      createBoard: new CreateBoard({
-        boards,
-        creations: new PostgresCreations(pool),
-        secrets,
-        clock,
-      }),
+      createBoard,
+      createDemoBoard: new CreateDemoBoard({ create: createBoard, log, clock }),
       openBoard: new OpenBoard({ boards, secrets }),
       facilitate: new Facilitate({ boards, secrets, rooms }),
       rooms,

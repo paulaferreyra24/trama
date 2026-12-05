@@ -4,6 +4,7 @@ import type { ClientFrame } from "@trama/protocol";
 import type { FastifyInstance } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CreateBoard, OpenBoard } from "../application/boards.ts";
+import { CreateDemoBoard } from "../application/demo.ts";
 import { Facilitate } from "../application/facilitate.ts";
 import { RETAIN, Rooms } from "../application/rooms.ts";
 import {
@@ -25,16 +26,19 @@ describe("server over a real network", () => {
     const boards = new PostgresBoards(db.pool);
     const secrets = new NodeSecrets();
     const clock = new SystemClock();
-    const rooms = new Rooms({ boards, log: new PostgresOperationLog(db.pool), secrets, clock });
+    const log = new PostgresOperationLog(db.pool);
+    const rooms = new Rooms({ boards, log, secrets, clock });
+    const createBoard = new CreateBoard({
+      boards,
+      creations: new PostgresCreations(db.pool),
+      secrets,
+      clock,
+    });
     app = buildApp({
       logger: false,
       deps: {
-        createBoard: new CreateBoard({
-          boards,
-          creations: new PostgresCreations(db.pool),
-          secrets,
-          clock,
-        }),
+        createBoard,
+        createDemoBoard: new CreateDemoBoard({ create: createBoard, log, clock }),
         openBoard: new OpenBoard({ boards, secrets }),
         facilitate: new Facilitate({ boards, secrets, rooms }),
         rooms,
