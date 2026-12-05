@@ -62,6 +62,15 @@ npm run test:load           # load test over two instances on the local database
 The server reads `PORT`, `HOST`, `DATABASE_URL` and `TRUST_PROXY` (set it to `true` behind a
 reverse proxy) and applies its migrations at start.
 
+## Container images
+
+Build both from the repository root. `apps/server/Dockerfile` runs one server instance on
+:4000 (it needs `DATABASE_URL`, and `TRUST_PROXY=true` behind a proxy); run two or more.
+`apps/web/Dockerfile` serves the web app on :80 with Caddy and spreads `/api` and `/ws` over
+the instances in `TRAMA_SERVERS` (default `trama-server-1:4000 trama-server-2:4000`),
+skipping any that fails its health check — in production Caddy takes the place of
+`scripts/balancer.ts`. The production setup lives in the separate `deploy` repository.
+
 ## Docs
 
 - [Vision](docs/vision.md) — problem, goals, scope and non-goals
