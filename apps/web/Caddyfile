@@ -1,0 +1,36 @@
+{
+	admin off
+	# The server's reverse proxy sits in front: believe the visitor address it reports.
+	servers {
+		trusted_proxies static private_ranges
+	}
+}
+
+:80 {
+	encode zstd gzip
+
+	@server path /api/* /ws
+	handle @server {
+		# Any instance serves any board (ADR-0010). A stopped instance is skipped: new
+		# connections wait up to 5 s for a healthy one, and its clients reconnect elsewhere.
+		reverse_proxy {$TRAMA_SERVERS:trama-server-1:4000 trama-server-2:4000} {
+			lb_policy round_robin
+			lb_try_duration 5s
+			fail_duration 10s
+			health_uri /api/health
+			health_interval 2s
+			health_timeout 1s
+		}
+	}
+
+	handle {
+		root * /srv
+		# Hashed bundles never change; everything else (index.html above all) is revalidated.
+		@hashed path_regexp [-.][0-9a-zA-Z_-]{8,}\.(js|css)$
+		@unhashed not path_regexp [-.][0-9a-zA-Z_-]{8,}\.(js|css)$
+		header @hashed Cache-Control "public, max-age=31536000, immutable"
+		header @unhashed Cache-Control "no-cache"
+		try_files {path} /index.html
+		file_server
+	}
+}
