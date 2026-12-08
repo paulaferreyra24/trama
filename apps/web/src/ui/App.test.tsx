@@ -260,6 +260,7 @@ describe("BoardView", () => {
     expect(event.defaultPrevented).toBe(true);
   });
 
+  // Rendering 500 notes in jsdom takes seconds: past Vitest's 5 s default on slower CI runners.
   it("refuses a note past the board's limit with a message (US-03 AC4)", () => {
     show();
     act(() => {
@@ -281,7 +282,7 @@ describe("BoardView", () => {
     expect(screen.getByText("This board is full: it holds at most 500 notes.")).toBeDefined();
     expect(screen.queryByLabelText("Note text")).toBeNull();
     expect(session.state.board.notes.size).toBe(500);
-  });
+  }, 20_000);
 
   it("shows who is here, where they point and who is typing in which note (US-07)", () => {
     const ben = { id: "ben", name: "Ben" };
