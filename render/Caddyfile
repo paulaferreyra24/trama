@@ -1,0 +1,32 @@
+{
+	admin off
+	auto_https off
+	# Only Render's proxy can reach this container: believe the visitor address it reports.
+	servers {
+		trusted_proxies static 0.0.0.0/0 ::/0
+	}
+}
+
+:{$PORT} {
+	encode zstd gzip
+
+	@server path /api/* /ws
+	handle @server {
+		# After a cold start the server needs a few seconds: hold requests until it answers.
+		reverse_proxy 127.0.0.1:4000 {
+			lb_try_duration 60s
+			lb_try_interval 500ms
+		}
+	}
+
+	handle {
+		root * /srv
+		# Hashed bundles never change; everything else (index.html above all) is revalidated.
+		@hashed path_regexp [-.][0-9a-zA-Z_-]{8,}\.(js|css)$
+		@unhashed not path_regexp [-.][0-9a-zA-Z_-]{8,}\.(js|css)$
+		header @hashed Cache-Control "public, max-age=31536000, immutable"
+		header @unhashed Cache-Control "no-cache"
+		try_files {path} /index.html
+		file_server
+	}
+}
