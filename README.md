@@ -73,6 +73,11 @@ the instances in `TRAMA_SERVERS` (default `trama-server-1:4000 trama-server-2:40
 skipping any that fails its health check — in production Caddy takes the place of
 `scripts/balancer.ts`. The production setup lives in the separate `deploy` repository.
 
+`render/Dockerfile` puts the web app and one server instance in a single container, for hosts
+that run one container per service (Render's free plan): Caddy listens on `PORT` and the
+server on 127.0.0.1:4000. It needs only `DATABASE_URL`; a Neon pooled address is turned into
+the direct one, since LISTEN/NOTIFY does not go through PgBouncer.
+
 ## Docs
 
 - [Vision](docs/vision.md) — problem, goals, scope and non-goals
